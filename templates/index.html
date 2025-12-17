@@ -4,6 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>FPL Draft Tracker</title>
+    <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -38,7 +39,8 @@
       <!-- Navigation Tabs -->
       <nav class="tabs">
         <button class="tab active" data-tab="standings">Standings</button>
-        <button class="tab" data-tab="monthly">Monthly Stats</button>
+        <button class="tab" data-tab="monthly">Monthly</button>
+        <button class="tab" data-tab="stats">Stats</button>
       </nav>
 
       <!-- Main Content -->
@@ -76,6 +78,28 @@
             <p class="empty-state">
               Enter a league ID to load monthly statistics
             </p>
+          </div>
+        </section>
+
+        <!-- Stats Tab -->
+        <section id="stats-tab" class="tab-content">
+          <!-- Sub-tabs for different stats -->
+          <nav class="sub-tabs">
+            <button class="sub-tab active" data-subtab="bench">Bench Points</button>
+            <!-- More sub-tabs will be added here -->
+          </nav>
+
+          <!-- Bench Points Sub-tab -->
+          <div id="bench-subtab" class="subtab-content active">
+            <div class="card">
+              <div class="card-header">
+                <h3>Points Left on Bench</h3>
+                <p class="card-subtitle">Total points wasted by leaving players on the bench</p>
+              </div>
+              <div id="benchStatsContainer">
+                <p class="empty-state">Enter a league ID to load bench statistics</p>
+              </div>
+            </div>
           </div>
         </section>
       </main>

@@ -570,6 +570,248 @@ body {
     display: none !important;
 }
 
+/* Sub-tabs */
+.sub-tabs {
+    display: flex;
+    gap: 4px;
+    margin-bottom: 20px;
+    background: var(--bg-secondary);
+    padding: 4px;
+    border-radius: 8px;
+    width: fit-content;
+}
+
+.sub-tab {
+    padding: 8px 16px;
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 13px;
+    font-weight: 500;
+    font-family: var(--font-family);
+    cursor: pointer;
+    border-radius: 6px;
+    transition: all 0.2s;
+}
+
+.sub-tab:hover {
+    color: var(--text-primary);
+}
+
+.sub-tab.active {
+    background: var(--bg-card);
+    color: var(--accent-secondary);
+}
+
+.subtab-content {
+    display: none;
+}
+
+.subtab-content.active {
+    display: block;
+}
+
+/* Card subtitle */
+.card-subtitle {
+    color: var(--text-secondary);
+    font-size: 13px;
+    margin-top: 4px;
+}
+
+/* Load stats button */
+.load-stats-btn {
+    display: block;
+    margin: 20px auto;
+}
+
+/* Loading stats */
+.loading-stats {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    padding: 40px 20px;
+    color: var(--text-secondary);
+}
+
+.spinner-small {
+    width: 32px;
+    height: 32px;
+    border: 3px solid var(--border-color);
+    border-top-color: var(--accent-secondary);
+    border-radius: 50%;
+    animation: spin 1s linear infinite;
+}
+
+/* Bench stats table */
+.bench-summary {
+    padding: 16px 20px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.bench-info {
+    color: var(--text-secondary);
+    font-size: 13px;
+}
+
+.bench-table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+}
+
+.bench-table th,
+.bench-table td {
+    padding: 14px 16px;
+    text-align: left;
+}
+
+.bench-table th {
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+    font-weight: 500;
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    white-space: nowrap;
+}
+
+.bench-table .col-rank {
+    width: 50px;
+}
+
+.bench-table .col-team {
+    width: auto;
+}
+
+.bench-table .col-manager {
+    width: auto;
+}
+
+.bench-table .col-stat {
+    width: 70px;
+    text-align: right;
+}
+
+.bench-table .col-worst {
+    width: 85px;
+}
+
+.bench-table th.col-stat {
+    text-align: right;
+}
+
+.bench-row {
+    border-bottom: 1px solid var(--border-color);
+    cursor: pointer;
+    transition: background 0.2s;
+}
+
+.bench-row:hover {
+    background: var(--bg-hover);
+}
+
+.bench-row.expanded {
+    background: var(--bg-hover);
+}
+
+.bench-total {
+    font-weight: 700;
+    color: var(--danger);
+    text-align: right;
+}
+
+.bench-avg {
+    color: var(--text-secondary);
+    text-align: right;
+}
+
+.bench-worst {
+    text-align: right;
+}
+
+.worst-pts {
+    color: var(--warning);
+    font-weight: 600;
+    font-size: 14px;
+}
+
+.worst-gw-num {
+    color: var(--text-muted);
+    font-size: 11px;
+    margin-left: 4px;
+}
+
+/* Bench details (expandable row) */
+.bench-details {
+    background: var(--bg-secondary);
+}
+
+.bench-details td {
+    padding: 0;
+}
+
+.bench-gw-breakdown {
+    padding: 16px 20px;
+}
+
+.bench-gw-breakdown h4 {
+    font-size: 13px;
+    color: var(--text-secondary);
+    margin-bottom: 12px;
+    font-weight: 500;
+}
+
+.gw-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.gw-chip {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    padding: 8px 12px;
+    min-width: 50px;
+}
+
+.gw-chip.high-bench {
+    border-color: var(--danger);
+    background: rgba(239, 68, 68, 0.1);
+}
+
+.gw-chip.med-bench {
+    border-color: var(--warning);
+    background: rgba(245, 158, 11, 0.1);
+}
+
+.gw-num {
+    font-size: 11px;
+    color: var(--text-muted);
+}
+
+.gw-pts {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.gw-chip.high-bench .gw-pts {
+    color: var(--danger);
+}
+
+.gw-chip.med-bench .gw-pts {
+    color: var(--warning);
+}
+
+.error-state {
+    color: var(--danger);
+}
+
 /* Responsive */
 @media (max-width: 768px) {
     .app {
@@ -765,6 +1007,97 @@ body {
         left: 16px;
         right: 16px;
         bottom: 16px;
+    }
+    
+    /* Sub-tabs mobile */
+    .sub-tabs {
+        width: 100%;
+        justify-content: center;
+    }
+    
+    .sub-tab {
+        padding: 6px 12px;
+        font-size: 12px;
+    }
+    
+    /* Bench table mobile */
+    .bench-table {
+        table-layout: fixed;
+    }
+    
+    .bench-table th,
+    .bench-table td {
+        padding: 12px 6px;
+        font-size: 12px;
+    }
+    
+    .bench-table th:first-child,
+    .bench-table td:first-child {
+        width: 32px;
+        padding-left: 12px;
+    }
+    
+    .bench-table .col-stat {
+        width: 55px;
+    }
+    
+    /* Hide manager on mobile */
+    .bench-table th:nth-child(3),
+    .bench-table td:nth-child(3) {
+        display: none;
+    }
+    
+    /* Hide avg on mobile to make room for worst */
+    .bench-table th:nth-child(5),
+    .bench-table td:nth-child(5) {
+        display: none;
+    }
+    
+    .bench-table .col-stat {
+        width: 50px;
+    }
+    
+    .bench-table .col-worst {
+        width: 65px;
+    }
+    
+    .bench-total {
+        font-size: 13px;
+    }
+    
+    .worst-pts {
+        font-size: 12px;
+    }
+    
+    .worst-gw-num {
+        font-size: 10px;
+        display: block;
+        margin-left: 0;
+    }
+    
+    .bench-summary {
+        padding: 12px 16px;
+    }
+    
+    .gw-chips {
+        gap: 6px;
+    }
+    
+    .gw-chip {
+        padding: 6px 8px;
+        min-width: 42px;
+    }
+    
+    .gw-num {
+        font-size: 10px;
+    }
+    
+    .gw-pts {
+        font-size: 12px;
+    }
+    
+    .bench-gw-breakdown {
+        padding: 12px 16px;
     }
 }
 

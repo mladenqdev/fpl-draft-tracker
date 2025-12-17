@@ -4,8 +4,11 @@ class FPLDraftApp {
   constructor() {
     this.leagueId = null;
     this.currentTab = "standings";
+    this.currentSubTab = "bench";
     this.standingsData = null;
     this.monthlyData = null;
+    this.benchData = null;
+    this.benchDataLoaded = false;
 
     this.init();
   }
@@ -19,6 +22,7 @@ class FPLDraftApp {
     this.currentGw = document.getElementById("currentGw");
     this.standingsBody = document.getElementById("standingsBody");
     this.monthlyContainer = document.getElementById("monthlyContainer");
+    this.benchStatsContainer = document.getElementById("benchStatsContainer");
     this.loadingOverlay = document.getElementById("loadingOverlay");
     this.errorToast = document.getElementById("errorToast");
     this.errorMessage = document.getElementById("errorMessage");
@@ -29,9 +33,14 @@ class FPLDraftApp {
       if (e.key === "Enter") this.loadLeague();
     });
 
-    // Tab switching
+    // Main tab switching
     document.querySelectorAll(".tab").forEach((tab) => {
       tab.addEventListener("click", () => this.switchTab(tab.dataset.tab));
+    });
+
+    // Sub-tab switching
+    document.querySelectorAll(".sub-tab").forEach((tab) => {
+      tab.addEventListener("click", () => this.switchSubTab(tab.dataset.subtab));
     });
 
     // Check for saved league ID or configured one
@@ -68,6 +77,10 @@ class FPLDraftApp {
     this.leagueId = leagueId;
     localStorage.setItem("fpl_league_id", leagueId);
 
+    // Reset stats data when loading new league
+    this.benchData = null;
+    this.benchDataLoaded = false;
+
     this.showLoading(true);
 
     try {
@@ -103,10 +116,45 @@ class FPLDraftApp {
 
       this.renderStandings();
       this.renderMonthly();
+      this.renderBenchPlaceholder();
     } catch (error) {
       this.showError(error.message);
     } finally {
       this.showLoading(false);
+    }
+  }
+
+  async loadBenchData() {
+    if (this.benchDataLoaded || !this.leagueId) return;
+
+    this.benchStatsContainer.innerHTML = `
+      <div class="loading-stats">
+        <div class="spinner-small"></div>
+        <p>Loading bench data for ${this.currentGw.textContent}... This may take a moment.</p>
+      </div>
+    `;
+
+    try {
+      const response = await fetch(`/api/league/${this.leagueId}/bench`);
+      if (!response.ok) throw new Error("Failed to load bench statistics");
+
+      this.benchData = await response.json();
+      this.benchDataLoaded = true;
+      this.renderBenchStats();
+    } catch (error) {
+      this.benchStatsContainer.innerHTML = `
+        <p class="empty-state error-state">Failed to load bench statistics: ${error.message}</p>
+      `;
+    }
+  }
+
+  renderBenchPlaceholder() {
+    if (!this.benchDataLoaded) {
+      this.benchStatsContainer.innerHTML = `
+        <p class="empty-state">Click to load bench statistics</p>
+        <button class="btn btn-primary load-stats-btn" id="loadBenchBtn">Load Bench Stats</button>
+      `;
+      document.getElementById("loadBenchBtn")?.addEventListener("click", () => this.loadBenchData());
     }
   }
 
@@ -168,7 +216,6 @@ class FPLDraftApp {
 
         const totalGws = month.total_gws || 0;
         const playedGws = month.played_gws || 0;
-        const remainingGws = totalGws - playedGws;
 
         return `
                 <div class="monthly-card">
@@ -226,6 +273,95 @@ class FPLDraftApp {
       .join("");
   }
 
+  renderBenchStats() {
+    if (!this.benchData || !this.benchData.entries) {
+      this.benchStatsContainer.innerHTML =
+        '<p class="empty-state">No bench data available</p>';
+      return;
+    }
+
+    const entries = this.benchData.entries;
+    const currentGw = this.benchData.current_gw;
+
+    this.benchStatsContainer.innerHTML = `
+      <div class="bench-summary">
+        <p class="bench-info">Data through GW ${currentGw}</p>
+      </div>
+      <div class="table-container">
+        <table class="bench-table">
+          <thead>
+            <tr>
+              <th class="col-rank">#</th>
+              <th class="col-team">Team</th>
+              <th class="col-manager">Manager</th>
+              <th class="col-stat">Total</th>
+              <th class="col-stat">Avg</th>
+              <th class="col-stat col-worst">Worst</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${entries.map((entry) => this.renderBenchRow(entry)).join("")}
+          </tbody>
+        </table>
+      </div>
+    `;
+
+    // Add click handlers for expandable rows
+    document.querySelectorAll(".bench-row").forEach((row) => {
+      row.addEventListener("click", () => this.toggleBenchDetails(row));
+    });
+  }
+
+  renderBenchRow(entry) {
+    const rankClass = entry.rank <= 3 ? `rank-${entry.rank}` : "";
+    const worstGwDisplay = entry.worst_gw 
+      ? `<span class="worst-pts">${entry.worst_gw_points}</span><span class="worst-gw-num">GW${entry.worst_gw}</span>`
+      : "-";
+
+    return `
+      <tr class="bench-row ${rankClass}" data-entry-id="${entry.entry_id}">
+        <td>
+          <div class="rank-cell">
+            <span class="rank-number">${entry.rank}</span>
+          </div>
+        </td>
+        <td>
+          <div class="team-name">${this.escapeHtml(entry.entry_name)}</div>
+        </td>
+        <td>
+          <div class="manager-name">${this.escapeHtml(entry.player_name)}</div>
+        </td>
+        <td class="bench-total">${entry.total_bench_points}</td>
+        <td class="bench-avg">${entry.avg_bench_points}</td>
+        <td class="bench-worst">${worstGwDisplay}</td>
+      </tr>
+      <tr class="bench-details hidden" id="details-${entry.entry_id}">
+        <td colspan="6">
+          <div class="bench-gw-breakdown">
+            <h4>Gameweek Breakdown</h4>
+            <div class="gw-chips">
+              ${entry.gameweeks.map((gw) => `
+                <div class="gw-chip ${gw.bench_points >= 10 ? 'high-bench' : gw.bench_points >= 5 ? 'med-bench' : ''}">
+                  <span class="gw-num">GW${gw.gw}</span>
+                  <span class="gw-pts">${gw.bench_points}</span>
+                </div>
+              `).join("")}
+            </div>
+          </div>
+        </td>
+      </tr>
+    `;
+  }
+
+  toggleBenchDetails(row) {
+    const entryId = row.dataset.entryId;
+    const detailsRow = document.getElementById(`details-${entryId}`);
+    if (detailsRow) {
+      detailsRow.classList.toggle("hidden");
+      row.classList.toggle("expanded");
+    }
+  }
+
   getMovementIcon(movement) {
     switch (movement) {
       case "up":
@@ -248,6 +384,25 @@ class FPLDraftApp {
     // Update tab content
     document.querySelectorAll(".tab-content").forEach((content) => {
       content.classList.toggle("active", content.id === `${tabName}-tab`);
+    });
+
+    // Lazy load stats data when stats tab is selected
+    if (tabName === "stats" && !this.benchDataLoaded && this.leagueId) {
+      this.renderBenchPlaceholder();
+    }
+  }
+
+  switchSubTab(subTabName) {
+    this.currentSubTab = subTabName;
+
+    // Update sub-tab buttons
+    document.querySelectorAll(".sub-tab").forEach((tab) => {
+      tab.classList.toggle("active", tab.dataset.subtab === subTabName);
+    });
+
+    // Update sub-tab content
+    document.querySelectorAll(".subtab-content").forEach((content) => {
+      content.classList.toggle("active", content.id === `${subTabName}-subtab`);
     });
   }
 

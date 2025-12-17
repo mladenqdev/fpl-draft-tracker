@@ -67,6 +67,44 @@ def get_current_gw():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/league/<league_id>/bench')
+def get_bench_stats(league_id):
+    """Get bench points statistics for all managers"""
+    try:
+        bench_data = processor.get_bench_points(league_id)
+        return jsonify(bench_data)
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/debug/event/<int:event_id>/live')
+def debug_live_event(event_id):
+    """Debug endpoint to check live event data structure"""
+    try:
+        data = client.get_event_live(event_id)
+        return jsonify(data)
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/debug/entry/<int:entry_id>/event/<int:event_id>')
+def debug_entry_event(entry_id, event_id):
+    """Debug endpoint to check entry event data structure"""
+    try:
+        data = client.get_entry_event(entry_id, event_id)
+        # Add summary info
+        picks = data.get('picks', [])
+        positions = [p.get('position') for p in picks]
+        data['_debug'] = {
+            'total_picks': len(picks),
+            'positions': positions,
+            'bench_picks': [p for p in picks if p.get('position', 0) >= 12]
+        }
+        return jsonify(data)
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 if __name__ == '__main__':
     import os
     
