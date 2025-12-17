@@ -104,6 +104,19 @@ class FPLDraftClient:
         response = self.session.get(f'{self.base_url}/event/{event_id}/live')
         response.raise_for_status()
         return response.json()
+    
+    def get_element_status(self):
+        """Get ownership status of all players in draft leagues"""
+        response = self.session.get(f'{self.base_url}/bootstrap-static')
+        response.raise_for_status()
+        return response.json().get('element_status', [])
+    
+    def get_fixtures(self):
+        """Get all fixtures for the season (uses main FPL API, not draft API)"""
+        # Fixtures endpoint is only on the main FPL API, not the draft API
+        response = self.session.get('https://fantasy.premierleague.com/api/fixtures/')
+        response.raise_for_status()
+        return response.json()
 
 
 class LeagueDataProcessor:
@@ -357,5 +370,159 @@ class LeagueDataProcessor:
         return {
             'current_gw': current_gw,
             'entries': results
+        }
+    
+    def get_in_form_players(self, num_gws=5, top_n=10):
+        """Get the top players based on form over recent gameweeks"""
+        current_gw = self.client.get_current_gameweek()
+        players_map = self.client.get_players_map()
+        teams_map = self.client.get_teams_map()
+        
+        # Determine GW range (last num_gws gameweeks)
+        start_gw = max(1, current_gw - num_gws + 1)
+        gw_range = list(range(start_gw, current_gw + 1))
+        
+        # Collect points for each player across the GW range
+        player_points = {}
+        
+        for gw in gw_range:
+            try:
+                live_data = self.client.get_event_live(gw)
+                elements = live_data.get('elements', {})
+                
+                for player_id_str, player_data in elements.items():
+                    player_id = int(player_id_str)
+                    points = player_data.get('stats', {}).get('total_points', 0)
+                    
+                    if player_id not in player_points:
+                        player_points[player_id] = {
+                            'gw_points': {},
+                            'total': 0
+                        }
+                    
+                    player_points[player_id]['gw_points'][gw] = points
+                    player_points[player_id]['total'] += points
+                    
+            except Exception as e:
+                print(f"Error fetching live data for GW {gw}: {e}")
+                continue
+        
+        # Build result list with player info
+        results = []
+        for player_id, data in player_points.items():
+            player_info = players_map.get(player_id, {})
+            team_info = teams_map.get(player_info.get('team'), {})
+            
+            # Build GW breakdown
+            gw_breakdown = []
+            for gw in gw_range:
+                gw_breakdown.append({
+                    'gw': gw,
+                    'points': data['gw_points'].get(gw, 0)
+                })
+            
+            results.append({
+                'player_id': player_id,
+                'name': player_info.get('web_name', f'Player {player_id}'),
+                'full_name': f"{player_info.get('first_name', '')} {player_info.get('second_name', '')}".strip(),
+                'team': team_info.get('short_name', ''),
+                'position': self._get_position_name(player_info.get('element_type', 0)),
+                'total_points': data['total'],
+                'gameweeks': gw_breakdown
+            })
+        
+        # Sort by total points and take top N
+        results = sorted(results, key=lambda x: x['total_points'], reverse=True)[:top_n]
+        
+        # Add rank
+        for idx, player in enumerate(results):
+            player['rank'] = idx + 1
+        
+        return {
+            'current_gw': current_gw,
+            'gw_range': gw_range,
+            'players': results
+        }
+    
+    def _get_position_name(self, element_type):
+        """Convert element_type to position name"""
+        positions = {1: 'GK', 2: 'DEF', 3: 'MID', 4: 'FWD'}
+        return positions.get(element_type, '')
+    
+    def get_fixture_difficulty(self, num_gws=3):
+        """Get fixture difficulty ratings for all teams for upcoming gameweeks"""
+        current_gw = self.client.get_current_gameweek()
+        teams_map = self.client.get_teams_map()
+        fixtures = self.client.get_fixtures()
+        
+        # Get upcoming gameweeks
+        upcoming_gws = list(range(current_gw + 1, current_gw + num_gws + 1))
+        
+        # Build team fixtures
+        team_fixtures = {team_id: {'team': team_info, 'fixtures': []} for team_id, team_info in teams_map.items()}
+        
+        for fixture in fixtures:
+            gw = fixture.get('event')
+            if gw not in upcoming_gws:
+                continue
+            
+            home_team = fixture.get('team_h')
+            away_team = fixture.get('team_a')
+            home_diff = fixture.get('team_h_difficulty', 3)
+            away_diff = fixture.get('team_a_difficulty', 3)
+            
+            # Add fixture for home team
+            if home_team in team_fixtures:
+                away_team_info = teams_map.get(away_team, {})
+                team_fixtures[home_team]['fixtures'].append({
+                    'gw': gw,
+                    'opponent': away_team_info.get('short_name', '???'),
+                    'opponent_full': away_team_info.get('name', 'Unknown'),
+                    'is_home': True,
+                    'difficulty': home_diff
+                })
+            
+            # Add fixture for away team
+            if away_team in team_fixtures:
+                home_team_info = teams_map.get(home_team, {})
+                team_fixtures[away_team]['fixtures'].append({
+                    'gw': gw,
+                    'opponent': home_team_info.get('short_name', '???'),
+                    'opponent_full': home_team_info.get('name', 'Unknown'),
+                    'is_home': False,
+                    'difficulty': away_diff
+                })
+        
+        # Calculate average difficulty and build result
+        results = []
+        for team_id, data in team_fixtures.items():
+            team_info = data['team']
+            fixtures_list = sorted(data['fixtures'], key=lambda x: x['gw'])
+            
+            # Calculate average difficulty
+            if fixtures_list:
+                avg_diff = sum(f['difficulty'] for f in fixtures_list) / len(fixtures_list)
+            else:
+                avg_diff = 3
+            
+            results.append({
+                'team_id': team_id,
+                'team_name': team_info.get('name', 'Unknown'),
+                'team_short': team_info.get('short_name', '???'),
+                'fixtures': fixtures_list,
+                'avg_difficulty': round(avg_diff, 2)
+            })
+        
+        # Sort by average difficulty (easiest first)
+        results = sorted(results, key=lambda x: x['avg_difficulty'])
+        
+        # Add rank
+        for idx, team in enumerate(results):
+            team['rank'] = idx + 1
+        
+        return {
+            'current_gw': current_gw,
+            'upcoming_gws': upcoming_gws,
+            'teams': results
         }
 

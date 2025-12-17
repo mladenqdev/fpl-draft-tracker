@@ -4,11 +4,15 @@ class FPLDraftApp {
   constructor() {
     this.leagueId = null;
     this.currentTab = "standings";
-    this.currentSubTab = "bench";
+    this.currentSubTab = "inform";
     this.standingsData = null;
     this.monthlyData = null;
     this.benchData = null;
     this.benchDataLoaded = false;
+    this.inFormData = null;
+    this.inFormDataLoaded = false;
+    this.fixturesData = null;
+    this.fixturesDataLoaded = false;
 
     this.init();
   }
@@ -23,6 +27,8 @@ class FPLDraftApp {
     this.standingsBody = document.getElementById("standingsBody");
     this.monthlyContainer = document.getElementById("monthlyContainer");
     this.benchStatsContainer = document.getElementById("benchStatsContainer");
+    this.inFormContainer = document.getElementById("inFormContainer");
+    this.fixturesContainer = document.getElementById("fixturesContainer");
     this.loadingOverlay = document.getElementById("loadingOverlay");
     this.errorToast = document.getElementById("errorToast");
     this.errorMessage = document.getElementById("errorMessage");
@@ -40,7 +46,9 @@ class FPLDraftApp {
 
     // Sub-tab switching
     document.querySelectorAll(".sub-tab").forEach((tab) => {
-      tab.addEventListener("click", () => this.switchSubTab(tab.dataset.subtab));
+      tab.addEventListener("click", () =>
+        this.switchSubTab(tab.dataset.subtab)
+      );
     });
 
     // Check for saved league ID or configured one
@@ -116,7 +124,6 @@ class FPLDraftApp {
 
       this.renderStandings();
       this.renderMonthly();
-      this.renderBenchPlaceholder();
     } catch (error) {
       this.showError(error.message);
     } finally {
@@ -130,7 +137,7 @@ class FPLDraftApp {
     this.benchStatsContainer.innerHTML = `
       <div class="loading-stats">
         <div class="spinner-small"></div>
-        <p>Loading bench data for ${this.currentGw.textContent}... This may take a moment.</p>
+        <p>Loading bench statistics... This may take a moment.</p>
       </div>
     `;
 
@@ -145,16 +152,6 @@ class FPLDraftApp {
       this.benchStatsContainer.innerHTML = `
         <p class="empty-state error-state">Failed to load bench statistics: ${error.message}</p>
       `;
-    }
-  }
-
-  renderBenchPlaceholder() {
-    if (!this.benchDataLoaded) {
-      this.benchStatsContainer.innerHTML = `
-        <p class="empty-state">Click to load bench statistics</p>
-        <button class="btn btn-primary load-stats-btn" id="loadBenchBtn">Load Bench Stats</button>
-      `;
-      document.getElementById("loadBenchBtn")?.addEventListener("click", () => this.loadBenchData());
     }
   }
 
@@ -314,7 +311,7 @@ class FPLDraftApp {
 
   renderBenchRow(entry) {
     const rankClass = entry.rank <= 3 ? `rank-${entry.rank}` : "";
-    const worstGwDisplay = entry.worst_gw 
+    const worstGwDisplay = entry.worst_gw
       ? `<span class="worst-pts">${entry.worst_gw_points}</span><span class="worst-gw-num">GW${entry.worst_gw}</span>`
       : "-";
 
@@ -340,12 +337,22 @@ class FPLDraftApp {
           <div class="bench-gw-breakdown">
             <h4>Gameweek Breakdown</h4>
             <div class="gw-chips">
-              ${entry.gameweeks.map((gw) => `
-                <div class="gw-chip ${gw.bench_points >= 10 ? 'high-bench' : gw.bench_points >= 5 ? 'med-bench' : ''}">
+              ${entry.gameweeks
+                .map(
+                  (gw) => `
+                <div class="gw-chip ${
+                  gw.bench_points >= 10
+                    ? "high-bench"
+                    : gw.bench_points >= 5
+                    ? "med-bench"
+                    : ""
+                }">
                   <span class="gw-num">GW${gw.gw}</span>
                   <span class="gw-pts">${gw.bench_points}</span>
                 </div>
-              `).join("")}
+              `
+                )
+                .join("")}
             </div>
           </div>
         </td>
@@ -386,9 +393,9 @@ class FPLDraftApp {
       content.classList.toggle("active", content.id === `${tabName}-tab`);
     });
 
-    // Lazy load stats data when stats tab is selected
-    if (tabName === "stats" && !this.benchDataLoaded && this.leagueId) {
-      this.renderBenchPlaceholder();
+    // Lazy load in-form data when stats tab is selected
+    if (tabName === "stats" && !this.inFormDataLoaded) {
+      this.loadInFormData();
     }
   }
 
@@ -404,6 +411,223 @@ class FPLDraftApp {
     document.querySelectorAll(".subtab-content").forEach((content) => {
       content.classList.toggle("active", content.id === `${subTabName}-subtab`);
     });
+
+    // Load data when switching to sub-tabs
+    if (subTabName === "inform" && !this.inFormDataLoaded) {
+      this.loadInFormData();
+    }
+    if (subTabName === "fixtures" && !this.fixturesDataLoaded) {
+      this.loadFixturesData();
+    }
+    if (subTabName === "bench" && !this.benchDataLoaded && this.leagueId) {
+      this.loadBenchData();
+    }
+  }
+
+  async loadInFormData() {
+    if (this.inFormDataLoaded) return;
+
+    this.inFormContainer.innerHTML = `
+      <div class="loading-stats">
+        <div class="spinner-small"></div>
+        <p>Loading in-form players...</p>
+      </div>
+    `;
+
+    try {
+      const response = await fetch("/api/players/in-form?gws=5&top=10");
+      if (!response.ok) throw new Error("Failed to load in-form players");
+
+      this.inFormData = await response.json();
+      this.inFormDataLoaded = true;
+      this.renderInFormPlayers();
+    } catch (error) {
+      this.inFormContainer.innerHTML = `
+        <p class="empty-state error-state">Failed to load in-form players: ${error.message}</p>
+      `;
+    }
+  }
+
+  renderInFormPlayers() {
+    if (!this.inFormData || !this.inFormData.players) {
+      this.inFormContainer.innerHTML =
+        '<p class="empty-state">No in-form data available</p>';
+      return;
+    }
+
+    const players = this.inFormData.players;
+    const gwRange = this.inFormData.gw_range || [];
+
+    this.inFormContainer.innerHTML = `
+      <div class="inform-summary">
+        <p class="inform-info">Based on GW ${gwRange[0]} - GW ${
+      gwRange[gwRange.length - 1]
+    }</p>
+      </div>
+      <div class="table-container">
+        <table class="inform-table">
+          <thead>
+            <tr>
+              <th class="col-rank">#</th>
+              <th class="col-player">Player</th>
+              <th class="col-team">Team</th>
+              ${gwRange
+                .map((gw) => `<th class="col-gw-pts">GW${gw}</th>`)
+                .join("")}
+              <th class="col-total">Total</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${players
+              .map((player) => this.renderInFormRow(player, gwRange))
+              .join("")}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  renderInFormRow(player, gwRange) {
+    const rankClass = player.rank <= 3 ? `rank-${player.rank}` : "";
+    const posClass = `pos-${player.position.toLowerCase()}`;
+
+    const gwCells = gwRange
+      .map((gw) => {
+        const gwData = player.gameweeks.find((g) => g.gw === gw);
+        const pts = gwData ? gwData.points : 0;
+        const ptsClass =
+          pts >= 10
+            ? "pts-high"
+            : pts >= 5
+            ? "pts-med"
+            : pts <= 1
+            ? "pts-low"
+            : "";
+        return `<td class="gw-pts ${ptsClass}">${pts}</td>`;
+      })
+      .join("");
+
+    return `
+      <tr class="${rankClass}">
+        <td>
+          <div class="rank-cell">
+            <span class="rank-number">${player.rank}</span>
+          </div>
+        </td>
+        <td>
+          <div class="player-info">
+            <span class="player-name">${this.escapeHtml(player.name)}</span>
+            <span class="player-pos ${posClass}">${player.position}</span>
+          </div>
+        </td>
+        <td class="player-team">${this.escapeHtml(player.team)}</td>
+        ${gwCells}
+        <td class="inform-total">${player.total_points}</td>
+      </tr>
+    `;
+  }
+
+  async loadFixturesData() {
+    if (this.fixturesDataLoaded) return;
+
+    this.fixturesContainer.innerHTML = `
+      <div class="loading-stats">
+        <div class="spinner-small"></div>
+        <p>Loading fixtures...</p>
+      </div>
+    `;
+
+    try {
+      const response = await fetch("/api/fixtures/difficulty?gws=3");
+      if (!response.ok) throw new Error("Failed to load fixtures");
+
+      this.fixturesData = await response.json();
+      this.fixturesDataLoaded = true;
+      this.renderFixtures();
+    } catch (error) {
+      this.fixturesContainer.innerHTML = `
+        <p class="empty-state error-state">Failed to load fixtures: ${error.message}</p>
+      `;
+    }
+  }
+
+  renderFixtures() {
+    if (!this.fixturesData || !this.fixturesData.teams) {
+      this.fixturesContainer.innerHTML =
+        '<p class="empty-state">No fixtures data available</p>';
+      return;
+    }
+
+    const teams = this.fixturesData.teams;
+    const upcomingGws = this.fixturesData.upcoming_gws || [];
+
+    this.fixturesContainer.innerHTML = `
+      <div class="fixtures-summary">
+        <p class="fixtures-info">Showing GW ${upcomingGws[0]} - GW ${
+      upcomingGws[upcomingGws.length - 1]
+    }</p>
+      </div>
+      <div class="table-container">
+        <table class="fixtures-table">
+          <thead>
+            <tr>
+              <th class="col-rank">#</th>
+              <th class="col-team">Team</th>
+              ${upcomingGws
+                .map((gw) => `<th class="col-fixture">GW${gw}</th>`)
+                .join("")}
+              <th class="col-avg">Avg</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${teams
+              .map((team) => this.renderFixtureRow(team, upcomingGws))
+              .join("")}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  renderFixtureRow(team, upcomingGws) {
+    const rankClass =
+      team.rank <= 5 ? "easy-fixtures" : team.rank >= 16 ? "hard-fixtures" : "";
+
+    const fixtureCells = upcomingGws
+      .map((gw) => {
+        const fixture = team.fixtures.find((f) => f.gw === gw);
+        if (!fixture) {
+          return `<td class="fixture-cell">-</td>`;
+        }
+
+        const diffClass = this.getDifficultyClass(fixture.difficulty);
+        const homeAway = fixture.is_home ? "(H)" : "(A)";
+
+        return `<td class="fixture-cell ${diffClass}">${fixture.opponent} ${homeAway}</td>`;
+      })
+      .join("");
+
+    const avgClass = this.getDifficultyClass(Math.round(team.avg_difficulty));
+
+    return `
+      <tr class="${rankClass}">
+        <td>
+          <div class="rank-cell">
+            <span class="rank-number">${team.rank}</span>
+          </div>
+        </td>
+        <td class="team-cell">${this.escapeHtml(team.team_name)}</td>
+        ${fixtureCells}
+        <td class="avg-cell ${avgClass}">${team.avg_difficulty}</td>
+      </tr>
+    `;
+  }
+
+  getDifficultyClass(difficulty) {
+    if (difficulty <= 2) return "fdr-easy";
+    if (difficulty === 3) return "fdr-medium";
+    if (difficulty === 4) return "fdr-hard";
+    return "fdr-very-hard";
   }
 
   showLoading(show) {

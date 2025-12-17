@@ -812,6 +812,241 @@ body {
     color: var(--danger);
 }
 
+/* Fixtures Difficulty */
+.fixtures-summary {
+    padding: 16px 20px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.fixtures-info {
+    color: var(--text-secondary);
+    font-size: 13px;
+}
+
+.fixtures-table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.fixtures-table th,
+.fixtures-table td {
+    padding: 12px 10px;
+    text-align: center;
+}
+
+.fixtures-table th {
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+    font-weight: 500;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+
+.fixtures-table .col-rank {
+    width: 40px;
+}
+
+.fixtures-table .col-team {
+    width: auto;
+    text-align: left !important;
+}
+
+.fixtures-table .col-fixture {
+    width: 100px;
+    text-align: center;
+}
+
+.fixtures-table .col-avg {
+    width: 60px;
+    text-align: center;
+}
+
+.fixtures-table tbody tr {
+    border-bottom: 1px solid var(--border-color);
+}
+
+.fixtures-table tbody tr:last-child {
+    border-bottom: none;
+}
+
+.team-cell {
+    font-weight: 500;
+    text-align: left !important;
+}
+
+.fixture-cell {
+    text-align: center;
+    font-size: 12px;
+    font-weight: 500;
+    padding: 8px 6px !important;
+}
+
+.avg-cell {
+    text-align: center;
+    font-weight: 600;
+    font-size: 13px;
+}
+
+/* Fixture Difficulty Rating colors */
+.fdr-easy {
+    background: rgba(0, 255, 135, 0.15);
+    color: #00ff87;
+}
+
+.fdr-medium {
+    background: rgba(156, 163, 175, 0.1);
+    color: #9ca3af;
+}
+
+.fdr-hard {
+    background: rgba(255, 153, 0, 0.15);
+    color: #ff9900;
+}
+
+.fdr-very-hard {
+    background: rgba(239, 68, 68, 0.15);
+    color: #ef4444;
+}
+
+.easy-fixtures .rank-number {
+    color: var(--accent-secondary);
+}
+
+.hard-fixtures .rank-number {
+    color: var(--danger);
+}
+
+/* In Form Players */
+.inform-summary {
+    padding: 16px 20px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.inform-info {
+    color: var(--text-secondary);
+    font-size: 13px;
+}
+
+.inform-table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.inform-table th,
+.inform-table td {
+    padding: 12px 10px;
+    text-align: left;
+}
+
+.inform-table th {
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+    font-weight: 500;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    white-space: nowrap;
+}
+
+.inform-table .col-rank {
+    width: 40px;
+}
+
+.inform-table .col-player {
+    width: auto;
+}
+
+.inform-table .col-team {
+    width: 50px;
+}
+
+.inform-table .col-gw-pts {
+    width: 50px;
+    text-align: center;
+}
+
+.inform-table .col-total {
+    width: 60px;
+    text-align: right;
+}
+
+.inform-table th.col-gw-pts {
+    text-align: center;
+}
+
+.inform-table th.col-total {
+    text-align: right;
+}
+
+.inform-table tbody tr {
+    border-bottom: 1px solid var(--border-color);
+    transition: background 0.2s;
+}
+
+.inform-table tbody tr:hover {
+    background: var(--bg-hover);
+}
+
+.inform-table tbody tr:last-child {
+    border-bottom: none;
+}
+
+.player-info {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.player-name {
+    font-weight: 500;
+    color: var(--text-primary);
+}
+
+.player-pos {
+    font-size: 10px;
+    font-weight: 600;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: var(--bg-secondary);
+    color: var(--text-muted);
+}
+
+.pos-gk { background: #f59e0b22; color: #f59e0b; }
+.pos-def { background: #10b98122; color: #10b981; }
+.pos-mid { background: #3b82f622; color: #3b82f6; }
+.pos-fwd { background: #ef444422; color: #ef4444; }
+
+.player-team {
+    color: var(--text-secondary);
+    font-size: 13px;
+}
+
+.gw-pts {
+    text-align: center;
+    font-size: 13px;
+}
+
+.pts-high {
+    color: var(--accent-secondary);
+    font-weight: 600;
+}
+
+.pts-med {
+    color: var(--text-primary);
+}
+
+.pts-low {
+    color: var(--text-muted);
+}
+
+.inform-total {
+    font-weight: 700;
+    color: var(--accent-secondary);
+    text-align: right;
+    font-size: 15px;
+}
+
 /* Responsive */
 @media (max-width: 768px) {
     .app {
@@ -1099,6 +1334,113 @@ body {
     .bench-gw-breakdown {
         padding: 12px 16px;
     }
+    
+    /* In Form table mobile */
+    .inform-summary {
+        padding: 12px 16px;
+    }
+    
+    .inform-table {
+        table-layout: fixed;
+    }
+    
+    .inform-table th,
+    .inform-table td {
+        padding: 8px 3px;
+        font-size: 10px;
+        text-align: center;
+    }
+    
+    .inform-table th:first-child,
+    .inform-table td:first-child {
+        width: 24px;
+        padding-left: 6px;
+        text-align: left;
+    }
+    
+    .inform-table th:nth-child(2),
+    .inform-table td:nth-child(2) {
+        text-align: left;
+        width: auto;
+    }
+    
+    /* Hide team column on mobile */
+    .inform-table th.col-team,
+    .inform-table td.player-team {
+        display: none;
+    }
+    
+    .inform-table .col-gw-pts {
+        width: 28px;
+    }
+    
+    .inform-table .col-total {
+        width: 38px;
+        text-align: right;
+        padding-right: 8px;
+    }
+    
+    .inform-table th.col-total {
+        text-align: right;
+    }
+    
+    .player-info {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 2px;
+    }
+    
+    .player-name {
+        font-size: 11px;
+        line-height: 1.2;
+    }
+    
+    .player-pos {
+        font-size: 8px;
+        padding: 1px 4px;
+    }
+    
+    .gw-pts {
+        font-size: 10px;
+    }
+    
+    .inform-total {
+        font-size: 11px;
+        text-align: right;
+    }
+    
+    /* Fixtures table mobile */
+    .fixtures-summary {
+        padding: 12px 16px;
+    }
+    
+    .fixtures-table th,
+    .fixtures-table td {
+        padding: 10px 4px;
+        font-size: 11px;
+    }
+    
+    .fixtures-table .col-rank {
+        width: 28px;
+        padding-left: 8px;
+    }
+    
+    .fixtures-table .col-fixture {
+        width: 70px;
+    }
+    
+    .fixtures-table .col-avg {
+        width: 40px;
+    }
+    
+    .fixture-cell {
+        font-size: 10px;
+        padding: 6px 3px !important;
+    }
+    
+    .team-cell {
+        font-size: 11px;
+    }
 }
 
 /* Highlight current user row */
@@ -1153,6 +1495,29 @@ body {
     .monthly-table td {
         padding: 8px 6px;
         font-size: 12px;
+    }
+    
+    /* In Form extra small */
+    .inform-table th,
+    .inform-table td {
+        padding: 6px 2px;
+        font-size: 9px;
+    }
+    
+    .inform-table .col-gw-pts {
+        width: 24px;
+    }
+    
+    .inform-table .col-total {
+        width: 32px;
+    }
+    
+    .player-name {
+        font-size: 10px;
+    }
+    
+    .player-pos {
+        font-size: 7px;
     }
 }
 

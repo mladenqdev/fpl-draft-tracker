@@ -77,11 +77,44 @@ def get_bench_stats(league_id):
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/players/in-form')
+def get_in_form_players():
+    """Get top in-form players based on recent gameweeks"""
+    try:
+        num_gws = request.args.get('gws', 5, type=int)
+        top_n = request.args.get('top', 10, type=int)
+        data = processor.get_in_form_players(num_gws=num_gws, top_n=top_n)
+        return jsonify(data)
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/fixtures/difficulty')
+def get_fixture_difficulty():
+    """Get fixture difficulty ratings for upcoming gameweeks"""
+    try:
+        num_gws = request.args.get('gws', 3, type=int)
+        data = processor.get_fixture_difficulty(num_gws=num_gws)
+        return jsonify(data)
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/api/debug/event/<int:event_id>/live')
 def debug_live_event(event_id):
     """Debug endpoint to check live event data structure"""
     try:
         data = client.get_event_live(event_id)
+        return jsonify(data)
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/debug/fixtures')
+def debug_fixtures():
+    """Debug endpoint to check fixtures data structure"""
+    try:
+        data = client.get_fixtures()
         return jsonify(data)
     except Exception as e:
         return jsonify({'error': str(e)}), 500

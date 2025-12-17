@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>FPL Draft Tracker</title>
-    <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
+    <link rel="icon" type="image/svg+xml" href="/static/favicon.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -85,19 +85,54 @@
         <section id="stats-tab" class="tab-content">
           <!-- Sub-tabs for different stats -->
           <nav class="sub-tabs">
-            <button class="sub-tab active" data-subtab="bench">Bench Points</button>
-            <!-- More sub-tabs will be added here -->
+            <button class="sub-tab active" data-subtab="inform">
+              In Form Players
+            </button>
+            <button class="sub-tab" data-subtab="fixtures">Fixtures</button>
+            <button class="sub-tab" data-subtab="bench">Bench Points</button>
           </nav>
 
+          <!-- In Form Players Sub-tab -->
+          <div id="inform-subtab" class="subtab-content active">
+            <div class="card">
+              <div class="card-header">
+                <h3>In Form Players</h3>
+                <p class="card-subtitle">
+                  Top 10 players based on points over the last 5 gameweeks
+                </p>
+              </div>
+              <div id="inFormContainer">
+                <p class="empty-state">Loading in-form players...</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Fixtures Sub-tab -->
+          <div id="fixtures-subtab" class="subtab-content">
+            <div class="card">
+              <div class="card-header">
+                <h3>Fixture Difficulty</h3>
+                <p class="card-subtitle">
+                  Upcoming fixtures ranked by difficulty (easiest first)
+                </p>
+              </div>
+              <div id="fixturesContainer">
+                <p class="empty-state">Loading fixtures...</p>
+              </div>
+            </div>
+          </div>
+
           <!-- Bench Points Sub-tab -->
-          <div id="bench-subtab" class="subtab-content active">
+          <div id="bench-subtab" class="subtab-content">
             <div class="card">
               <div class="card-header">
                 <h3>Points Left on Bench</h3>
-                <p class="card-subtitle">Total points wasted by leaving players on the bench</p>
+                <p class="card-subtitle">
+                  Total points wasted by leaving players on the bench
+                </p>
               </div>
               <div id="benchStatsContainer">
-                <p class="empty-state">Enter a league ID to load bench statistics</p>
+                <p class="empty-state">Loading bench statistics...</p>
               </div>
             </div>
           </div>
