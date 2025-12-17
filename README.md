@@ -56,7 +56,7 @@ The app will start at `http://localhost:5000`
 
 ## Usage
 
-1. Open `http://localhost:5000` in your browser
+1. Open `http://localhost:5050` in your browser
 2. Enter your League ID (or it will auto-load from `.env`)
 3. Click "Load" to fetch your league data
 4. Switch between "Standings" and "Monthly Stats" tabs
