@@ -4,7 +4,7 @@ class FPLDraftApp {
   constructor() {
     this.leagueId = null;
     this.currentTab = "standings";
-    this.currentSubTab = "predictions";
+    this.currentSubTab = "playerep";
     this.standingsData = null;
     this.monthlyData = null;
     this.benchData = null;
@@ -15,6 +15,8 @@ class FPLDraftApp {
     this.fixturesDataLoaded = false;
     this.predictionsData = null;
     this.predictionsDataLoaded = false;
+    this.playerEpData = null;
+    this.playerEpDataLoaded = false;
 
     this.init();
   }
@@ -32,6 +34,9 @@ class FPLDraftApp {
     this.inFormContainer = document.getElementById("inFormContainer");
     this.fixturesContainer = document.getElementById("fixturesContainer");
     this.predictionsContainer = document.getElementById("predictionsContainer");
+    this.playerEpResults = document.getElementById("playerEpResults");
+    this.playerSearch = document.getElementById("playerSearch");
+    this.epNextGw = document.getElementById("epNextGw");
     this.loadingOverlay = document.getElementById("loadingOverlay");
     this.errorToast = document.getElementById("errorToast");
     this.errorMessage = document.getElementById("errorMessage");
@@ -52,6 +57,11 @@ class FPLDraftApp {
       tab.addEventListener("click", () =>
         this.switchSubTab(tab.dataset.subtab)
       );
+    });
+
+    // Player search
+    this.playerSearch.addEventListener("input", (e) => {
+      this.handlePlayerSearch(e.target.value);
     });
 
     // Check for saved league ID or configured one
@@ -398,9 +408,9 @@ class FPLDraftApp {
       content.classList.toggle("active", content.id === `${tabName}-tab`);
     });
 
-    // Lazy load predictions data when stats tab is selected
-    if (tabName === "stats" && !this.predictionsDataLoaded && this.leagueId) {
-      this.loadPredictionsData();
+    // Lazy load player EP data when stats tab is selected
+    if (tabName === "stats" && !this.playerEpDataLoaded) {
+      this.loadPlayerEpData();
     }
   }
 
@@ -418,12 +428,15 @@ class FPLDraftApp {
     });
 
     // Load data when switching to sub-tabs
+    if (subTabName === "playerep" && !this.playerEpDataLoaded) {
+      this.loadPlayerEpData();
+    }
     if (
-      subTabName === "predictions" &&
+      subTabName === "teamep" &&
       !this.predictionsDataLoaded &&
       this.leagueId
     ) {
-      this.loadPredictionsData();
+      this.loadTeamPredictionsData();
     }
     if (subTabName === "inform" && !this.inFormDataLoaded) {
       this.loadInFormData();
@@ -436,13 +449,38 @@ class FPLDraftApp {
     }
   }
 
-  async loadPredictionsData() {
+  async loadPlayerEpData() {
+    if (this.playerEpDataLoaded) return;
+
+    this.playerEpResults.innerHTML = `
+      <div class="loading-stats">
+        <div class="spinner-small"></div>
+        <p>Loading player data...</p>
+      </div>
+    `;
+
+    try {
+      const response = await fetch("/api/players/expected-points");
+      if (!response.ok) throw new Error("Failed to load player data");
+
+      this.playerEpData = await response.json();
+      this.playerEpDataLoaded = true;
+      this.epNextGw.textContent = this.playerEpData.next_gw;
+      this.renderPlayerEp();
+    } catch (error) {
+      this.playerEpResults.innerHTML = `
+        <p class="empty-state error-state">Failed to load player data: ${error.message}</p>
+      `;
+    }
+  }
+
+  async loadTeamPredictionsData() {
     if (this.predictionsDataLoaded || !this.leagueId) return;
 
     this.predictionsContainer.innerHTML = `
       <div class="loading-stats">
         <div class="spinner-small"></div>
-        <p>Loading predictions...</p>
+        <p>Loading team predictions...</p>
       </div>
     `;
 
@@ -458,6 +496,84 @@ class FPLDraftApp {
         <p class="empty-state error-state">Failed to load predictions: ${error.message}</p>
       `;
     }
+  }
+
+  renderPlayerEp(searchQuery = "") {
+    if (!this.playerEpData || !this.playerEpData.players) {
+      this.playerEpResults.innerHTML =
+        '<p class="empty-state">No player data available</p>';
+      return;
+    }
+
+    let players = this.playerEpData.players;
+    const query = searchQuery.toLowerCase().trim();
+
+    if (query) {
+      // Filter by search query
+      players = players.filter(
+        (p) =>
+          p.name.toLowerCase().includes(query) ||
+          p.full_name.toLowerCase().includes(query) ||
+          p.team.toLowerCase().includes(query)
+      );
+    }
+    // Show up to 5 results
+    players = players.slice(0, 5);
+
+    if (players.length === 0) {
+      this.playerEpResults.innerHTML = `
+        <p class="no-results">No players found for "${this.escapeHtml(
+          searchQuery
+        )}"</p>
+      `;
+      return;
+    }
+
+    const title = query
+      ? `Results for "${this.escapeHtml(searchQuery)}"`
+      : "Top 5 Expected Points";
+
+    this.playerEpResults.innerHTML = `
+      <div class="player-ep-list">
+        <div class="ep-list-header">${title}</div>
+        ${players
+          .map((p, idx) => this.renderPlayerEpRow(p, query ? null : idx + 1))
+          .join("")}
+      </div>
+    `;
+  }
+
+  renderPlayerEpRow(player, rank = null) {
+    const posClass = `pos-${player.position.toLowerCase()}`;
+    const epClass =
+      player.ep_next >= 6 ? "ep-high" : player.ep_next >= 4 ? "ep-med" : "";
+    const injuryIcon =
+      player.chance_of_playing !== null && player.chance_of_playing < 100
+        ? `<span class="injury-flag" title="${
+            player.news || "Doubt"
+          }">⚠️</span>`
+        : "";
+
+    return `
+      <div class="player-ep-row ${epClass}">
+        ${rank ? `<span class="ep-rank">${rank}</span>` : ""}
+        <div class="ep-player-info">
+          <span class="ep-player-name">${this.escapeHtml(
+            player.name
+          )} ${injuryIcon}</span>
+          <span class="ep-player-meta">
+            <span class="ep-pos ${posClass}">${player.position}</span>
+            <span class="ep-team">${player.team}</span>
+          </span>
+        </div>
+        <span class="ep-points">${player.ep_next}</span>
+      </div>
+    `;
+  }
+
+  handlePlayerSearch(query) {
+    if (!this.playerEpDataLoaded) return;
+    this.renderPlayerEp(query);
   }
 
   renderPredictions() {

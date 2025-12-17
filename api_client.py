@@ -137,6 +137,34 @@ class FPLDraftClient:
             'news': p.get('news', ''),
             'chance_of_playing': p.get('chance_of_playing_next_round')
         } for p in elements}
+    
+    def get_all_players_ep(self):
+        """Get all players with expected points for predictions"""
+        fpl_data = self.get_fpl_bootstrap()
+        elements = fpl_data.get('elements', [])
+        teams = {t['id']: t for t in fpl_data.get('teams', [])}
+        positions = {1: 'GK', 2: 'DEF', 3: 'MID', 4: 'FWD'}
+        
+        players = []
+        for p in elements:
+            ep_next = float(p.get('ep_next') or 0)
+            team_info = teams.get(p.get('team'), {})
+            
+            players.append({
+                'id': p['id'],
+                'name': p.get('web_name', ''),
+                'full_name': f"{p.get('first_name', '')} {p.get('second_name', '')}".strip(),
+                'team': team_info.get('short_name', ''),
+                'team_name': team_info.get('name', ''),
+                'position': positions.get(p.get('element_type'), ''),
+                'ep_next': ep_next,
+                'form': float(p.get('form') or 0),
+                'news': p.get('news', ''),
+                'chance_of_playing': p.get('chance_of_playing_next_round'),
+                'total_points': p.get('total_points', 0)
+            })
+        
+        return sorted(players, key=lambda x: x['ep_next'], reverse=True)
 
 
 class LeagueDataProcessor:

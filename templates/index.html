@@ -19,8 +19,8 @@
       <header class="header">
         <div class="header-content">
           <div class="logo">
-            <span class="logo-icon">⚽</span>
-            <h1>FPL Draft Tracker</h1>
+            <img src="/static/favicon.png" alt="FPL" class="logo-icon" />
+            <h1>Draft Tracker</h1>
           </div>
           <div class="league-selector">
             <label for="leagueId">League ID:</label>
@@ -85,21 +85,44 @@
         <section id="stats-tab" class="tab-content">
           <!-- Sub-tabs for different stats -->
           <nav class="sub-tabs">
-            <button class="sub-tab active" data-subtab="predictions">
-              Predictions
+            <button class="sub-tab active" data-subtab="playerep">
+              Player EP
             </button>
-            <button class="sub-tab" data-subtab="inform">
-              In Form Players
-            </button>
+            <button class="sub-tab" data-subtab="teamep">Team EP</button>
+            <button class="sub-tab" data-subtab="inform">In Form</button>
             <button class="sub-tab" data-subtab="fixtures">Fixtures</button>
-            <button class="sub-tab" data-subtab="bench">Bench Points</button>
+            <button class="sub-tab" data-subtab="bench">Bench Pts</button>
           </nav>
 
-          <!-- Predictions Sub-tab -->
-          <div id="predictions-subtab" class="subtab-content active">
+          <!-- Player EP Sub-tab -->
+          <div id="playerep-subtab" class="subtab-content active">
             <div class="card">
               <div class="card-header">
-                <h3>GW Predictions</h3>
+                <h3>Player Expected Points</h3>
+                <p class="card-subtitle">
+                  Predicted points for GW <span id="epNextGw">-</span>
+                </p>
+              </div>
+              <div class="player-ep-content">
+                <div class="player-search-box">
+                  <input
+                    type="text"
+                    id="playerSearch"
+                    placeholder="Search for a player..."
+                  />
+                </div>
+                <div id="playerEpResults">
+                  <p class="empty-state">Loading top players...</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Team EP Sub-tab -->
+          <div id="teamep-subtab" class="subtab-content">
+            <div class="card">
+              <div class="card-header">
+                <h3>Team Expected Points</h3>
                 <p class="card-subtitle">
                   Predicted points based on last known lineup
                 </p>

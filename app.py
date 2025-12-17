@@ -110,6 +110,21 @@ def get_predictions(league_id):
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/players/expected-points')
+def get_players_expected_points():
+    """Get all players with expected points for next gameweek"""
+    try:
+        players = client.get_all_players_ep()
+        current_gw = client.get_current_gameweek()
+        return jsonify({
+            'current_gw': current_gw,
+            'next_gw': current_gw + 1,
+            'players': players
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/api/debug/event/<int:event_id>/live')
 def debug_live_event(event_id):
     """Debug endpoint to check live event data structure"""
