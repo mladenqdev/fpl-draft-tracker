@@ -4,7 +4,7 @@ class FPLDraftApp {
   constructor() {
     this.leagueId = null;
     this.currentTab = "standings";
-    this.currentSubTab = "inform";
+    this.currentSubTab = "predictions";
     this.standingsData = null;
     this.monthlyData = null;
     this.benchData = null;
@@ -13,6 +13,8 @@ class FPLDraftApp {
     this.inFormDataLoaded = false;
     this.fixturesData = null;
     this.fixturesDataLoaded = false;
+    this.predictionsData = null;
+    this.predictionsDataLoaded = false;
 
     this.init();
   }
@@ -29,6 +31,7 @@ class FPLDraftApp {
     this.benchStatsContainer = document.getElementById("benchStatsContainer");
     this.inFormContainer = document.getElementById("inFormContainer");
     this.fixturesContainer = document.getElementById("fixturesContainer");
+    this.predictionsContainer = document.getElementById("predictionsContainer");
     this.loadingOverlay = document.getElementById("loadingOverlay");
     this.errorToast = document.getElementById("errorToast");
     this.errorMessage = document.getElementById("errorMessage");
@@ -88,6 +91,8 @@ class FPLDraftApp {
     // Reset stats data when loading new league
     this.benchData = null;
     this.benchDataLoaded = false;
+    this.predictionsData = null;
+    this.predictionsDataLoaded = false;
 
     this.showLoading(true);
 
@@ -393,9 +398,9 @@ class FPLDraftApp {
       content.classList.toggle("active", content.id === `${tabName}-tab`);
     });
 
-    // Lazy load in-form data when stats tab is selected
-    if (tabName === "stats" && !this.inFormDataLoaded) {
-      this.loadInFormData();
+    // Lazy load predictions data when stats tab is selected
+    if (tabName === "stats" && !this.predictionsDataLoaded && this.leagueId) {
+      this.loadPredictionsData();
     }
   }
 
@@ -413,6 +418,13 @@ class FPLDraftApp {
     });
 
     // Load data when switching to sub-tabs
+    if (
+      subTabName === "predictions" &&
+      !this.predictionsDataLoaded &&
+      this.leagueId
+    ) {
+      this.loadPredictionsData();
+    }
     if (subTabName === "inform" && !this.inFormDataLoaded) {
       this.loadInFormData();
     }
@@ -421,6 +433,165 @@ class FPLDraftApp {
     }
     if (subTabName === "bench" && !this.benchDataLoaded && this.leagueId) {
       this.loadBenchData();
+    }
+  }
+
+  async loadPredictionsData() {
+    if (this.predictionsDataLoaded || !this.leagueId) return;
+
+    this.predictionsContainer.innerHTML = `
+      <div class="loading-stats">
+        <div class="spinner-small"></div>
+        <p>Loading predictions...</p>
+      </div>
+    `;
+
+    try {
+      const response = await fetch(`/api/league/${this.leagueId}/predictions`);
+      if (!response.ok) throw new Error("Failed to load predictions");
+
+      this.predictionsData = await response.json();
+      this.predictionsDataLoaded = true;
+      this.renderPredictions();
+    } catch (error) {
+      this.predictionsContainer.innerHTML = `
+        <p class="empty-state error-state">Failed to load predictions: ${error.message}</p>
+      `;
+    }
+  }
+
+  renderPredictions() {
+    if (!this.predictionsData || !this.predictionsData.entries) {
+      this.predictionsContainer.innerHTML =
+        '<p class="empty-state">No predictions data available</p>';
+      return;
+    }
+
+    const entries = this.predictionsData.entries;
+    const nextGw = this.predictionsData.next_gw;
+
+    this.predictionsContainer.innerHTML = `
+      <div class="predictions-summary">
+        <p class="predictions-info">Predicted points for GW ${nextGw}</p>
+        <p class="predictions-note">⚠️ Based on last known lineup (GW ${
+          this.predictionsData.current_gw
+        })</p>
+      </div>
+      <div class="table-container">
+        <table class="predictions-table">
+          <thead>
+            <tr>
+              <th class="col-rank">#</th>
+              <th class="col-team">Team</th>
+              <th class="col-manager">Manager</th>
+              <th class="col-predicted">Predicted</th>
+              <th class="col-bench-ep">Bench</th>
+              <th class="col-flags">Flags</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${entries.map((entry) => this.renderPredictionRow(entry)).join("")}
+          </tbody>
+        </table>
+      </div>
+    `;
+
+    // Add click handlers for expandable rows
+    document.querySelectorAll(".prediction-row").forEach((row) => {
+      row.addEventListener("click", () => this.togglePredictionDetails(row));
+    });
+  }
+
+  renderPredictionRow(entry) {
+    const rankClass = entry.rank <= 3 ? `rank-${entry.rank}` : "";
+    const flagCount = entry.flagged_bench ? entry.flagged_bench.length : 0;
+    const flagDisplay =
+      flagCount > 0
+        ? `<span class="flag-badge">${flagCount} 🔥</span>`
+        : '<span class="no-flags">-</span>';
+
+    return `
+      <tr class="prediction-row ${rankClass}" data-entry-id="${entry.entry_id}">
+        <td>
+          <div class="rank-cell">
+            <span class="rank-number">${entry.rank}</span>
+          </div>
+        </td>
+        <td>
+          <div class="team-name">${this.escapeHtml(entry.entry_name)}</div>
+        </td>
+        <td>
+          <div class="manager-name">${this.escapeHtml(entry.player_name)}</div>
+        </td>
+        <td class="predicted-pts">${entry.predicted_points}</td>
+        <td class="bench-ep">${entry.bench_points}</td>
+        <td class="flags-cell">${flagDisplay}</td>
+      </tr>
+      <tr class="prediction-details hidden" id="pred-details-${entry.entry_id}">
+        <td colspan="6">
+          <div class="squad-breakdown">
+            <div class="squad-section">
+              <h4>Starting XI</h4>
+              <div class="player-chips">
+                ${entry.starting_xi
+                  .map((p) => this.renderPlayerChip(p))
+                  .join("")}
+              </div>
+            </div>
+            ${
+              entry.flagged_bench && entry.flagged_bench.length > 0
+                ? `
+              <div class="squad-section bench-section">
+                <h4>🔥 High EP on Bench</h4>
+                <div class="player-chips">
+                  ${entry.flagged_bench
+                    .map((p) => this.renderPlayerChip(p, true))
+                    .join("")}
+                </div>
+              </div>
+            `
+                : ""
+            }
+            <div class="squad-section bench-section">
+              <h4>Bench</h4>
+              <div class="player-chips">
+                ${entry.bench.map((p) => this.renderPlayerChip(p)).join("")}
+              </div>
+            </div>
+          </div>
+        </td>
+      </tr>
+    `;
+  }
+
+  renderPlayerChip(player, highlighted = false) {
+    const posClass = `pos-${player.position.toLowerCase()}`;
+    const epClass =
+      player.ep_next >= 6 ? "ep-high" : player.ep_next >= 4 ? "ep-med" : "";
+    const highlightClass = highlighted ? "chip-highlighted" : "";
+    const injuryIcon =
+      player.chance_of_playing !== null && player.chance_of_playing < 100
+        ? `<span class="injury-flag" title="${
+            player.news || "Doubt"
+          }">⚠️</span>`
+        : "";
+
+    return `
+      <div class="player-chip ${posClass} ${epClass} ${highlightClass}">
+        <span class="chip-name">${player.name}</span>
+        <span class="chip-team">${player.team}</span>
+        <span class="chip-ep">${player.ep_next}</span>
+        ${injuryIcon}
+      </div>
+    `;
+  }
+
+  togglePredictionDetails(row) {
+    const entryId = row.dataset.entryId;
+    const detailsRow = document.getElementById(`pred-details-${entryId}`);
+    if (detailsRow) {
+      detailsRow.classList.toggle("hidden");
+      row.classList.toggle("expanded");
     }
   }
 

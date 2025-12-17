@@ -100,6 +100,16 @@ def get_fixture_difficulty():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/league/<league_id>/predictions')
+def get_predictions(league_id):
+    """Get predicted points for next gameweek for all managers"""
+    try:
+        data = processor.get_predictions(league_id)
+        return jsonify(data)
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/api/debug/event/<int:event_id>/live')
 def debug_live_event(event_id):
     """Debug endpoint to check live event data structure"""

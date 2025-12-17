@@ -117,6 +117,26 @@ class FPLDraftClient:
         response = self.session.get('https://fantasy.premierleague.com/api/fixtures/')
         response.raise_for_status()
         return response.json()
+    
+    def get_fpl_bootstrap(self):
+        """Get bootstrap data from main FPL API (has ep_next for predictions)"""
+        response = self.session.get('https://fantasy.premierleague.com/api/bootstrap-static/')
+        response.raise_for_status()
+        return response.json()
+    
+    def get_expected_points_map(self):
+        """Get mapping of player_id to expected points (ep_next) from main FPL API"""
+        fpl_data = self.get_fpl_bootstrap()
+        elements = fpl_data.get('elements', [])
+        # Map by web_name since IDs might differ between draft and main FPL
+        return {p['id']: {
+            'ep_next': float(p.get('ep_next') or 0),
+            'ep_this': float(p.get('ep_this') or 0),
+            'web_name': p.get('web_name', ''),
+            'form': float(p.get('form') or 0),
+            'news': p.get('news', ''),
+            'chance_of_playing': p.get('chance_of_playing_next_round')
+        } for p in elements}
 
 
 class LeagueDataProcessor:
@@ -524,5 +544,116 @@ class LeagueDataProcessor:
             'current_gw': current_gw,
             'upcoming_gws': upcoming_gws,
             'teams': results
+        }
+    
+    def get_predictions(self, league_id):
+        """Get predicted points for next gameweek for all managers"""
+        league_data = self.client.get_league_details(league_id)
+        league_entries = league_data.get('league_entries', [])
+        current_gw = self.client.get_current_gameweek()
+        next_gw = current_gw + 1
+        
+        # Get player data from both APIs
+        draft_players = self.client.get_players_map()
+        teams_map = self.client.get_teams_map()
+        
+        # Get expected points from main FPL API
+        try:
+            fpl_ep_map = self.client.get_expected_points_map()
+        except Exception as e:
+            print(f"Error fetching FPL expected points: {e}")
+            fpl_ep_map = {}
+        
+        # Build name-to-ep mapping for cross-referencing
+        name_to_ep = {}
+        for pid, data in fpl_ep_map.items():
+            name = data['web_name'].lower()
+            name_to_ep[name] = data
+        
+        results = []
+        
+        for entry in league_entries:
+            entry_id = entry.get('entry_id')
+            entry_name = entry.get('entry_name', 'Unknown')
+            player_name = f"{entry.get('player_first_name', '')} {entry.get('player_last_name', '')}".strip()
+            
+            if not entry_id:
+                continue
+            
+            try:
+                # Get last known lineup (current GW)
+                event_data = self.client.get_entry_event(entry_id, current_gw)
+                picks = event_data.get('picks', [])
+                
+                starting_xi = []
+                bench = []
+                starting_total = 0
+                bench_total = 0
+                flagged_players = []
+                
+                for pick in picks:
+                    player_id = pick.get('element')
+                    position = pick.get('position', 0)
+                    player_info = draft_players.get(player_id, {})
+                    player_web_name = player_info.get('web_name', f'Player {player_id}')
+                    team_info = teams_map.get(player_info.get('team'), {})
+                    
+                    # Try to get expected points by matching player name
+                    ep_data = name_to_ep.get(player_web_name.lower(), {})
+                    ep_next = ep_data.get('ep_next', 0)
+                    chance = ep_data.get('chance_of_playing')
+                    news = ep_data.get('news', '')
+                    
+                    player_data = {
+                        'id': player_id,
+                        'name': player_web_name,
+                        'team': team_info.get('short_name', ''),
+                        'position': self._get_position_name(player_info.get('element_type', 0)),
+                        'ep_next': ep_next,
+                        'chance_of_playing': chance,
+                        'news': news,
+                        'slot': position
+                    }
+                    
+                    if position <= 11:
+                        starting_xi.append(player_data)
+                        starting_total += ep_next
+                    else:
+                        bench.append(player_data)
+                        bench_total += ep_next
+                        # Flag bench players with high expected points
+                        if ep_next >= 4:
+                            flagged_players.append(player_data)
+                
+                # Sort starting XI by position slot
+                starting_xi = sorted(starting_xi, key=lambda x: x['slot'])
+                bench = sorted(bench, key=lambda x: x['slot'])
+                
+                results.append({
+                    'entry_id': entry_id,
+                    'entry_name': entry_name,
+                    'player_name': player_name,
+                    'predicted_points': round(starting_total, 1),
+                    'bench_points': round(bench_total, 1),
+                    'starting_xi': starting_xi,
+                    'bench': bench,
+                    'flagged_bench': flagged_players
+                })
+                
+            except Exception as e:
+                print(f"Error fetching predictions for entry {entry_id}: {e}")
+                continue
+        
+        # Sort by predicted points
+        results = sorted(results, key=lambda x: x['predicted_points'], reverse=True)
+        
+        # Add rank
+        for idx, entry in enumerate(results):
+            entry['rank'] = idx + 1
+        
+        return {
+            'current_gw': current_gw,
+            'next_gw': next_gw,
+            'entries': results
         }
 

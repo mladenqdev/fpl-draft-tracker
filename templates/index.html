@@ -85,15 +85,33 @@
         <section id="stats-tab" class="tab-content">
           <!-- Sub-tabs for different stats -->
           <nav class="sub-tabs">
-            <button class="sub-tab active" data-subtab="inform">
+            <button class="sub-tab active" data-subtab="predictions">
+              Predictions
+            </button>
+            <button class="sub-tab" data-subtab="inform">
               In Form Players
             </button>
             <button class="sub-tab" data-subtab="fixtures">Fixtures</button>
             <button class="sub-tab" data-subtab="bench">Bench Points</button>
           </nav>
 
+          <!-- Predictions Sub-tab -->
+          <div id="predictions-subtab" class="subtab-content active">
+            <div class="card">
+              <div class="card-header">
+                <h3>GW Predictions</h3>
+                <p class="card-subtitle">
+                  Predicted points based on last known lineup
+                </p>
+              </div>
+              <div id="predictionsContainer">
+                <p class="empty-state">Loading predictions...</p>
+              </div>
+            </div>
+          </div>
+
           <!-- In Form Players Sub-tab -->
-          <div id="inform-subtab" class="subtab-content active">
+          <div id="inform-subtab" class="subtab-content">
             <div class="card">
               <div class="card-header">
                 <h3>In Form Players</h3>
