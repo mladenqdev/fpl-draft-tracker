@@ -231,6 +231,22 @@ body {
 .standings-table th,
 .standings-table td {
   padding: 16px 20px;
+  text-align: center;
+}
+
+.standings-table th:nth-child(1),
+.standings-table td:nth-child(1) {
+  text-align: center;
+  width: 80px;
+}
+
+.standings-table th:nth-child(2),
+.standings-table td:nth-child(2) {
+  text-align: left;
+}
+
+.standings-table th:nth-child(3),
+.standings-table td:nth-child(3) {
   text-align: left;
 }
 
@@ -238,7 +254,7 @@ body {
 .standings-table td:nth-child(4),
 .standings-table th:nth-child(5),
 .standings-table td:nth-child(5) {
-  text-align: right;
+  text-align: center;
   width: 100px;
 }
 
@@ -336,13 +352,13 @@ body {
 /* Points */
 .gw-points {
   font-weight: 500;
-  text-align: right;
+  text-align: center;
 }
 
 .total-points {
   font-weight: 700;
   color: var(--accent-secondary);
-  text-align: right;
+  text-align: center;
   font-size: 16px;
 }
 
@@ -430,16 +446,27 @@ body {
 .monthly-table th,
 .monthly-table td {
   padding: 14px 20px;
-  text-align: left;
+  text-align: center;
 }
 
 .monthly-table th:first-child {
   width: 80px;
+  text-align: center;
+}
+
+.monthly-table th:nth-child(2),
+.monthly-table td:nth-child(2) {
+  text-align: left;
+}
+
+.monthly-table th:nth-child(3),
+.monthly-table td:nth-child(3) {
+  text-align: left;
 }
 
 .monthly-table th:last-child,
 .monthly-table td:last-child {
-  text-align: right;
+  text-align: center;
   width: 120px;
 }
 
@@ -668,6 +695,16 @@ body {
 .bench-table th,
 .bench-table td {
   padding: 14px 16px;
+  text-align: center;
+}
+
+.bench-table th:nth-child(2),
+.bench-table td:nth-child(2) {
+  text-align: left;
+}
+
+.bench-table th:nth-child(3),
+.bench-table td:nth-child(3) {
   text-align: left;
 }
 
@@ -695,15 +732,12 @@ body {
 
 .bench-table .col-stat {
   width: 70px;
-  text-align: right;
+  text-align: center;
 }
 
 .bench-table .col-worst {
   width: 85px;
-}
-
-.bench-table th.col-stat {
-  text-align: right;
+  text-align: center;
 }
 
 .bench-row {
@@ -723,16 +757,16 @@ body {
 .bench-total {
   font-weight: 700;
   color: var(--danger);
-  text-align: right;
+  text-align: center;
 }
 
 .bench-avg {
   color: var(--text-secondary);
-  text-align: right;
+  text-align: center;
 }
 
 .bench-worst {
-  text-align: right;
+  text-align: center;
 }
 
 .worst-pts {
@@ -1078,6 +1112,16 @@ body {
 .predictions-table th,
 .predictions-table td {
   padding: 12px 10px;
+  text-align: center;
+}
+
+.predictions-table th:nth-child(2),
+.predictions-table td:nth-child(2) {
+  text-align: left;
+}
+
+.predictions-table th:nth-child(3),
+.predictions-table td:nth-child(3) {
   text-align: left;
 }
 
@@ -1277,6 +1321,11 @@ body {
 .inform-table th,
 .inform-table td {
   padding: 12px 10px;
+  text-align: center;
+}
+
+.inform-table th:nth-child(2),
+.inform-table td:nth-child(2) {
   text-align: left;
 }
 
@@ -1309,15 +1358,7 @@ body {
 
 .inform-table .col-total {
   width: 60px;
-  text-align: right;
-}
-
-.inform-table th.col-gw-pts {
   text-align: center;
-}
-
-.inform-table th.col-total {
-  text-align: right;
 }
 
 .inform-table tbody tr {
@@ -1396,7 +1437,7 @@ body {
 .inform-total {
   font-weight: 700;
   color: var(--accent-secondary);
-  text-align: right;
+  text-align: center;
   font-size: 15px;
 }
 
@@ -1491,6 +1532,7 @@ body {
   .standings-table td:nth-child(5) {
     width: 50px;
     padding: 12px 8px;
+    text-align: center;
   }
 
   .standings-table td:last-child {
@@ -1730,12 +1772,8 @@ body {
 
   .inform-table .col-total {
     width: 38px;
-    text-align: right;
+    text-align: center;
     padding-right: 8px;
-  }
-
-  .inform-table th.col-total {
-    text-align: right;
   }
 
   .player-info {
@@ -1760,7 +1798,7 @@ body {
 
   .inform-total {
     font-size: 11px;
-    text-align: right;
+    text-align: center;
   }
 
   /* Player EP mobile */
