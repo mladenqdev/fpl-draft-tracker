@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>FPL Draft Tracker</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <!-- Header -->
+      <header class="header">
+        <div class="header-content">
+          <div class="logo">
+            <span class="logo-icon">⚽</span>
+            <h1>FPL Draft Tracker</h1>
+          </div>
+          <div class="league-selector">
+            <label for="leagueId">League ID:</label>
+            <input type="text" id="leagueId" placeholder="Enter league ID" />
+            <button id="loadLeague" class="btn btn-primary">Load</button>
+          </div>
+        </div>
+      </header>
+
+      <!-- League Info Banner -->
+      <div id="leagueInfo" class="league-banner hidden">
+        <h2 id="leagueName">-</h2>
+        <span class="gw-badge" id="currentGw">GW -</span>
+      </div>
+
+      <!-- Navigation Tabs -->
+      <nav class="tabs">
+        <button class="tab active" data-tab="standings">Standings</button>
+        <button class="tab" data-tab="monthly">Monthly Stats</button>
+      </nav>
+
+      <!-- Main Content -->
+      <main class="content">
+        <!-- Standings Tab -->
+        <section id="standings-tab" class="tab-content active">
+          <div class="card">
+            <div class="card-header">
+              <h3>League Standings</h3>
+            </div>
+            <div class="table-container">
+              <table class="standings-table">
+                <thead>
+                  <tr>
+                    <th class="col-rank">Rank</th>
+                    <th class="col-team">Team</th>
+                    <th class="col-manager">Manager</th>
+                    <th class="col-gw">GW</th>
+                    <th class="col-total">Total</th>
+                  </tr>
+                </thead>
+                <tbody id="standingsBody">
+                  <tr class="loading-row">
+                    <td colspan="5">Enter a league ID to load standings</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- Monthly Stats Tab -->
+        <section id="monthly-tab" class="tab-content">
+          <div id="monthlyContainer">
+            <p class="empty-state">
+              Enter a league ID to load monthly statistics
+            </p>
+          </div>
+        </section>
+      </main>
+
+      <!-- Loading Overlay -->
+      <div id="loadingOverlay" class="loading-overlay hidden">
+        <div class="spinner"></div>
+        <p>Loading data...</p>
+      </div>
+
+      <!-- Error Toast -->
+      <div id="errorToast" class="toast hidden">
+        <span class="toast-icon">⚠️</span>
+        <span id="errorMessage"></span>
+      </div>
+    </div>
+
+    <script src="/static/app.js"></script>
+  </body>
+</html>
