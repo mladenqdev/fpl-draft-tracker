@@ -790,6 +790,10 @@ body {
   padding: 0;
 }
 
+.bench-details > td {
+  display: table-cell !important;
+}
+
 .bench-gw-breakdown {
   padding: 16px 20px;
 }
@@ -1653,7 +1657,8 @@ body {
 
   /* Bench table mobile */
   .bench-table {
-    table-layout: fixed;
+    table-layout: auto;
+    width: 100%;
   }
 
   .bench-table th,
@@ -1664,32 +1669,52 @@ body {
 
   .bench-table th:first-child,
   .bench-table td:first-child {
-    width: 32px;
-    padding-left: 12px;
+    width: 35px;
+    padding-left: 10px;
+  }
+
+  /* Hide manager on mobile */
+  .bench-table th:nth-child(3),
+  .bench-row td:nth-child(3) {
+    display: none;
+  }
+
+  /* Hide avg on mobile to make room for worst */
+  .bench-table th:nth-child(5),
+  .bench-row td:nth-child(5) {
+    display: none;
   }
 
   .bench-table .col-stat {
     width: 55px;
   }
 
-  /* Hide manager on mobile */
-  .bench-table th:nth-child(3),
-  .bench-table td:nth-child(3) {
-    display: none;
-  }
-
-  /* Hide avg on mobile to make room for worst */
-  .bench-table th:nth-child(5),
-  .bench-table td:nth-child(5) {
-    display: none;
-  }
-
-  .bench-table .col-stat {
-    width: 50px;
-  }
-
   .bench-table .col-worst {
-    width: 65px;
+    width: 70px;
+  }
+
+  /* Bench details on mobile - prevent layout shift */
+  .bench-details td[colspan] {
+    display: table-cell !important;
+    padding: 0 !important;
+  }
+
+  .bench-gw-breakdown {
+    padding: 12px 10px;
+    box-sizing: border-box;
+    max-width: calc(100vw - 24px);
+    overflow-x: auto;
+  }
+
+  .gw-chips {
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .gw-chip {
+    padding: 6px 8px;
+    min-width: 42px;
+    flex-shrink: 0;
   }
 
   .bench-total {
@@ -1710,25 +1735,12 @@ body {
     padding: 12px 16px;
   }
 
-  .gw-chips {
-    gap: 6px;
-  }
-
-  .gw-chip {
-    padding: 6px 8px;
-    min-width: 42px;
-  }
-
   .gw-num {
     font-size: 10px;
   }
 
   .gw-pts {
     font-size: 12px;
-  }
-
-  .bench-gw-breakdown {
-    padding: 12px 16px;
   }
 
   /* In Form table mobile */
