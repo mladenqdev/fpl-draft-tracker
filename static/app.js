@@ -73,8 +73,157 @@ class FPLDraftApp {
     // Live info tooltip
     this.setupLiveInfoTooltip();
 
+    // Pull to refresh (mobile PWA)
+    this.setupPullToRefresh();
+
+    // Handle URL navigation
+    this.setupUrlNavigation();
+
     // Check for saved league ID or configured one
     this.checkConfig();
+  }
+
+  setupUrlNavigation() {
+    // Restore tab from URL on load (visual only, data loaded after league loads)
+    this.restoreTabFromUrl(true);
+
+    // Listen for back/forward browser navigation
+    window.addEventListener("popstate", () => {
+      this.restoreTabFromUrl();
+    });
+  }
+
+  restoreTabFromUrl(visualOnly = false) {
+    const hash = window.location.hash.slice(1); // Remove #
+    if (!hash) return;
+
+    const parts = hash.split("/");
+    const mainTab = parts[0];
+    const subTab = parts[1];
+
+    // Valid main tabs
+    const validTabs = ["standings", "monthly", "stats", "live"];
+    if (validTabs.includes(mainTab)) {
+      // Just update visual state, don't trigger data loading
+      if (visualOnly) {
+        this.currentTab = mainTab;
+        document.querySelectorAll(".tab").forEach((tab) => {
+          tab.classList.toggle("active", tab.dataset.tab === mainTab);
+        });
+        document.querySelectorAll(".tab-content").forEach((content) => {
+          content.classList.toggle("active", content.id === `${mainTab}-tab`);
+        });
+
+        if (mainTab === "stats" && subTab) {
+          const validSubTabs = [
+            "playerep",
+            "teamep",
+            "inform",
+            "fixtures",
+            "bench",
+          ];
+          if (validSubTabs.includes(subTab)) {
+            this.currentSubTab = subTab;
+            document.querySelectorAll(".sub-tab").forEach((tab) => {
+              tab.classList.toggle("active", tab.dataset.subtab === subTab);
+            });
+            document.querySelectorAll(".subtab-content").forEach((content) => {
+              content.classList.toggle(
+                "active",
+                content.id === `${subTab}-subtab`
+              );
+            });
+          }
+        }
+      } else {
+        this.switchTab(mainTab, false);
+        if (mainTab === "stats" && subTab) {
+          const validSubTabs = [
+            "playerep",
+            "teamep",
+            "inform",
+            "fixtures",
+            "bench",
+          ];
+          if (validSubTabs.includes(subTab)) {
+            this.switchSubTab(subTab, false);
+          }
+        }
+      }
+    }
+  }
+
+  updateUrl() {
+    let hash = this.currentTab;
+    if (this.currentTab === "stats") {
+      hash += "/" + this.currentSubTab;
+    }
+    history.pushState(null, "", "#" + hash);
+  }
+
+  setupPullToRefresh() {
+    const container = document.getElementById("ptrContainer");
+    if (!container) return;
+
+    let startY = 0;
+    let currentY = 0;
+    let pulling = false;
+    const threshold = 80;
+
+    document.addEventListener(
+      "touchstart",
+      (e) => {
+        if (window.scrollY === 0) {
+          startY = e.touches[0].pageY;
+          pulling = true;
+        }
+      },
+      { passive: true }
+    );
+
+    document.addEventListener(
+      "touchmove",
+      (e) => {
+        if (!pulling) return;
+
+        currentY = e.touches[0].pageY;
+        const pullDistance = Math.max(0, currentY - startY);
+
+        if (pullDistance > 0 && window.scrollY === 0) {
+          const height = Math.min(pullDistance * 0.5, 80);
+          container.style.setProperty("--ptr-height", height + "px");
+          container.classList.add("pulling");
+          container.classList.toggle("ready", pullDistance > threshold);
+        }
+      },
+      { passive: true }
+    );
+
+    document.addEventListener(
+      "touchend",
+      () => {
+        if (!pulling) return;
+
+        const pullDistance = currentY - startY;
+
+        if (pullDistance > threshold && window.scrollY === 0) {
+          container.classList.remove("pulling", "ready");
+          container.classList.add("refreshing");
+
+          setTimeout(() => {
+            window.location.reload();
+          }, 500);
+        } else {
+          container.classList.remove("pulling", "ready");
+          container.style.setProperty("--ptr-height", "0px");
+        }
+
+        pulling = false;
+        startY = 0;
+        currentY = 0;
+      },
+      { passive: true }
+    );
   }
 
   async checkConfig() {
@@ -148,10 +297,37 @@ class FPLDraftApp {
 
       this.renderStandings();
       this.renderMonthly();
+
+      // Load data for current tab if needed (for URL restoration)
+      this.loadCurrentTabData();
     } catch (error) {
       this.showError(error.message);
     } finally {
       this.showLoading(false);
+    }
+  }
+
+  loadCurrentTabData() {
+    // Trigger data loading based on current tab/subtab
+    if (this.currentTab === "stats") {
+      if (this.currentSubTab === "playerep" && !this.playerEpDataLoaded) {
+        this.loadPlayerEpData();
+      }
+      if (this.currentSubTab === "teamep" && !this.predictionsDataLoaded) {
+        this.loadTeamPredictionsData();
+      }
+      if (this.currentSubTab === "inform" && !this.inFormDataLoaded) {
+        this.loadInFormData();
+      }
+      if (this.currentSubTab === "fixtures" && !this.fixturesDataLoaded) {
+        this.loadFixturesData();
+      }
+      if (this.currentSubTab === "bench" && !this.benchDataLoaded) {
+        this.loadBenchData();
+      }
+    }
+    if (this.currentTab === "live") {
+      this.initLiveTab();
     }
   }
 
@@ -404,7 +580,7 @@ class FPLDraftApp {
     }
   }
 
-  switchTab(tabName) {
+  switchTab(tabName, updateUrl = true) {
     // Stop live polling when leaving live tab
     if (this.currentTab === "live" && tabName !== "live") {
       this.stopLivePolling();
@@ -422,6 +598,11 @@ class FPLDraftApp {
       content.classList.toggle("active", content.id === `${tabName}-tab`);
     });
 
+    // Update URL
+    if (updateUrl) {
+      this.updateUrl();
+    }
+
     // Lazy load player EP data when stats tab is selected
     if (tabName === "stats" && !this.playerEpDataLoaded) {
       this.loadPlayerEpData();
@@ -433,7 +614,7 @@ class FPLDraftApp {
     }
   }
 
-  switchSubTab(subTabName) {
+  switchSubTab(subTabName, updateUrl = true) {
     this.currentSubTab = subTabName;
 
     // Update sub-tab buttons
@@ -445,6 +626,11 @@ class FPLDraftApp {
     document.querySelectorAll(".subtab-content").forEach((content) => {
       content.classList.toggle("active", content.id === `${subTabName}-subtab`);
     });
+
+    // Update URL
+    if (updateUrl) {
+      this.updateUrl();
+    }
 
     // Load data when switching to sub-tabs
     if (subTabName === "playerep" && !this.playerEpDataLoaded) {
@@ -977,10 +1163,12 @@ class FPLDraftApp {
       e.stopPropagation();
       const isShowing = tooltip.classList.toggle("show");
 
-      if (isShowing) {
-        // Position tooltip below the button
+      // Only dynamically position on mobile (fixed positioning)
+      if (isShowing && window.innerWidth <= 768) {
         const rect = btn.getBoundingClientRect();
         tooltip.style.top = rect.bottom + 8 + "px";
+      } else {
+        tooltip.style.top = "";
       }
     });
 
