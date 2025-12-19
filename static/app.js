@@ -168,62 +168,73 @@ class FPLDraftApp {
     let startY = 0;
     let currentY = 0;
     let pulling = false;
-    const threshold = 80;
+    const threshold = 60; // Lower threshold for iOS
 
-    document.addEventListener(
-      "touchstart",
-      (e) => {
-        if (window.scrollY === 0) {
-          startY = e.touches[0].pageY;
-          pulling = true;
-        }
-      },
-      { passive: true }
-    );
+    const onTouchStart = (e) => {
+      // Check if we're at the top
+      const scrollTop =
+        window.pageYOffset ||
+        document.documentElement.scrollTop ||
+        document.body.scrollTop ||
+        0;
+      if (scrollTop <= 0) {
+        startY = e.touches[0].clientY;
+        pulling = true;
+      }
+    };
 
-    document.addEventListener(
-      "touchmove",
-      (e) => {
-        if (!pulling) return;
+    const onTouchMove = (e) => {
+      if (!pulling) return;
 
-        currentY = e.touches[0].pageY;
-        const pullDistance = Math.max(0, currentY - startY);
+      currentY = e.touches[0].clientY;
+      const pullDistance = currentY - startY;
 
-        if (pullDistance > 0 && window.scrollY === 0) {
-          const height = Math.min(pullDistance * 0.5, 80);
-          container.style.setProperty("--ptr-height", height + "px");
-          container.classList.add("pulling");
-          container.classList.toggle("ready", pullDistance > threshold);
-        }
-      },
-      { passive: true }
-    );
+      // Only activate if pulling down and at top of page
+      const scrollTop =
+        window.pageYOffset ||
+        document.documentElement.scrollTop ||
+        document.body.scrollTop ||
+        0;
 
-    document.addEventListener(
-      "touchend",
-      () => {
-        if (!pulling) return;
-
-        const pullDistance = currentY - startY;
-
-        if (pullDistance > threshold && window.scrollY === 0) {
-          container.classList.remove("pulling", "ready");
-          container.classList.add("refreshing");
-
-          setTimeout(() => {
-            window.location.reload();
-          }, 500);
-        } else {
-          container.classList.remove("pulling", "ready");
-          container.style.setProperty("--ptr-height", "0px");
+      if (pullDistance > 0 && scrollTop <= 0) {
+        // Prevent default to stop iOS bounce
+        if (pullDistance > 10) {
+          e.preventDefault();
         }
 
-        pulling = false;
-        startY = 0;
-        currentY = 0;
-      },
-      { passive: true }
-    );
+        const height = Math.min(pullDistance * 0.6, 80);
+        container.style.setProperty("--ptr-height", height + "px");
+        container.classList.add("pulling");
+        container.classList.toggle("ready", pullDistance > threshold);
+      }
+    };
+
+    const onTouchEnd = () => {
+      if (!pulling) return;
+
+      const pullDistance = currentY - startY;
+
+      if (pullDistance > threshold) {
+        container.classList.remove("pulling", "ready");
+        container.classList.add("refreshing");
+
+        setTimeout(() => {
+          window.location.reload();
+        }, 500);
+      } else {
+        container.classList.remove("pulling", "ready");
+        container.style.setProperty("--ptr-height", "0px");
+      }
+
+      pulling = false;
+      startY = 0;
+      currentY = 0;
+    };
+
+    // Use non-passive for touchmove to allow preventDefault on iOS
+    document.addEventListener("touchstart", onTouchStart, { passive: true });
+    document.addEventListener("touchmove", onTouchMove, { passive: false });
+    document.addEventListener("touchend", onTouchEnd, { passive: true });
   }
 
   async checkConfig() {

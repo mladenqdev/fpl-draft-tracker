@@ -1446,6 +1446,11 @@ body {
 }
 
 /* Pull to Refresh */
+html,
+body {
+  overscroll-behavior-y: none;
+}
+
 .ptr-container {
   position: fixed;
   top: 0;
@@ -1459,6 +1464,7 @@ body {
   background: var(--bg-primary);
   z-index: 9998;
   transition: height 0.2s ease;
+  -webkit-transform: translateZ(0);
 }
 
 .ptr-container.pulling {
