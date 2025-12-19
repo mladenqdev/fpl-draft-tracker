@@ -598,7 +598,7 @@ class FPLDraftApp {
 
     try {
       const response = await fetch("/api/players/expected-points");
-      if (!response.ok) throw new Error("Failed to load player data");
+      if (!response.ok) throw new Error("API returned " + response.status);
 
       this.playerEpData = await response.json();
       this.playerEpDataLoaded = true;
@@ -963,7 +963,7 @@ class FPLDraftApp {
 
     try {
       const response = await fetch("/api/fixtures/difficulty?gws=3");
-      if (!response.ok) throw new Error("Failed to load fixtures");
+      if (!response.ok) throw new Error("API returned " + response.status);
 
       this.fixturesData = await response.json();
       this.fixturesDataLoaded = true;
