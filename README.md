@@ -16,6 +16,14 @@ A web application to track your Fantasy Premier League Draft league standings, a
 - Track monthly winners with crown badges
 - Gameweek breakdown per month
 
+### Expected Points (Predictions)
+
+- **Player EP**: Top 5 players by expected points for next GW
+- Search for any player's expected points
+- **Team EP**: Predicted points for each manager's starting XI
+- Flagged bench players with high expected points
+- Expandable squad breakdown view
+
 ### In Form Players
 
 - Top 10 players based on recent form (last 5 gameweeks)
@@ -42,17 +50,32 @@ A web application to track your Fantasy Premier League Draft league standings, a
 ### 1. Install Dependencies
 
 ```bash
-pip install -r requirements.txt
+npm install
 ```
 
-### 2. Configure Your League
-
-Create a `.env` file in the project root:
+### 2. Run the Application
 
 ```bash
-# Your FPL Draft League ID (found in the URL when viewing your league)
-LEAGUE_ID=12345
+npm start
 ```
+
+Or for development with auto-reload:
+
+```bash
+npm run dev
+```
+
+The app will start at `http://localhost:5050`
+
+## Usage
+
+1. Open `http://localhost:5050` in your browser
+2. The app auto-loads with a default league, or enter any League ID
+3. Your league ID is saved in localStorage for next time
+4. Navigate between tabs:
+   - **Standings**: Current league table
+   - **Monthly**: Points per month
+   - **Stats**: Contains sub-tabs for Expected Points, In Form Players, Fixtures, and Bench Points
 
 **Finding your League ID:**
 
@@ -61,64 +84,37 @@ LEAGUE_ID=12345
 3. The URL will look like: `https://draft.premierleague.com/league/12345/standings`
 4. Your League ID is `12345`
 
-### 3. Authentication (Optional)
-
-The FPL Draft API allows public access to most league data. However, if you encounter authentication issues:
-
-1. Log in to [draft.premierleague.com](https://draft.premierleague.com)
-2. Open browser DevTools (F12) → Application → Cookies
-3. Copy the `pl_profile` cookie value
-4. Add to your `.env` file:
-
-```bash
-PL_PROFILE=your_cookie_value_here
-```
-
-### 4. Run the Application
-
-```bash
-python3 app.py
-```
-
-The app will start at `http://localhost:5050`
-
-## Usage
-
-1. Open `http://localhost:5050` in your browser
-2. Enter your League ID (or it will auto-load from `.env`)
-3. Click "Load" to fetch your league data
-4. Navigate between tabs:
-   - **Standings**: Current league table
-   - **Monthly**: Points per month
-   - **Stats**: Contains sub-tabs for In Form Players, Fixtures, and Bench Points
-
 ## API Endpoints
 
-| Endpoint                         | Description                                 |
-| -------------------------------- | ------------------------------------------- |
-| `GET /api/league/<id>/info`      | Get league name and basic info              |
-| `GET /api/league/<id>/standings` | Get current standings                       |
-| `GET /api/league/<id>/monthly`   | Get monthly points breakdown                |
-| `GET /api/league/<id>/bench`     | Get bench points for all managers           |
-| `GET /api/gameweek/current`      | Get current gameweek number                 |
-| `GET /api/players/in-form`       | Get top in-form players (query: gws, top)   |
-| `GET /api/fixtures/difficulty`   | Get fixture difficulty ratings (query: gws) |
+| Endpoint                           | Description                                 |
+| ---------------------------------- | ------------------------------------------- |
+| `GET /api/league/<id>/info`        | Get league name and basic info              |
+| `GET /api/league/<id>/standings`   | Get current standings                       |
+| `GET /api/league/<id>/monthly`     | Get monthly points breakdown                |
+| `GET /api/league/<id>/bench`       | Get bench points for all managers           |
+| `GET /api/league/<id>/predictions` | Get predicted points for next GW            |
+| `GET /api/gameweek/current`        | Get current gameweek number                 |
+| `GET /api/players/in-form`         | Get top in-form players (query: gws, top)   |
+| `GET /api/players/expected-points` | Get all players with expected points        |
+| `GET /api/fixtures/difficulty`     | Get fixture difficulty ratings (query: gws) |
 
 ## Project Structure
 
 ```
 fpl-draft-tracker/
-├── app.py              # Flask application & API routes
-├── api_client.py       # FPL Draft API client & data processing
-├── config.py           # Configuration management
-├── requirements.txt    # Python dependencies
-├── vercel.json         # Vercel deployment config
+├── server/
+│   ├── index.js          # Express app & API routes
+│   ├── api-client.js     # FPL Draft API client
+│   ├── data-processor.js # Data processing logic
+│   └── config.js         # Configuration
+├── package.json          # Node.js dependencies
+├── vercel.json           # Vercel deployment config
 ├── templates/
-│   └── index.html      # Main HTML template
+│   └── index.html        # Main HTML template
 └── static/
-    ├── styles.css      # Styling
-    ├── app.js          # Frontend JavaScript
-    └── favicon.png     # App icon
+    ├── styles.css        # Styling
+    ├── app.js            # Frontend JavaScript
+    └── favicon.png       # App icon
 ```
 
 ## Deployment
@@ -127,10 +123,10 @@ The app is configured for deployment on Vercel. Simply connect your repository a
 
 ## Tech Stack
 
-- **Backend**: Python/Flask
+- **Backend**: Node.js/Express
 - **Frontend**: Vanilla JavaScript (SPA)
 - **Styling**: Custom CSS with CSS variables
-- **API**: FPL Draft API (draft.premierleague.com)
+- **API**: FPL Draft API (draft.premierleague.com) + Main FPL API
 
 ## Notes
 

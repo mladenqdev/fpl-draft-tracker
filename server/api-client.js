@@ -1,0 +1,167 @@
+/**
+ * FPL Draft API Client
+ * Handles all communication with the draft.premierleague.com API
+ */
+import axios from 'axios';
+import { config } from './config.js';
+
+export class FPLDraftClient {
+  constructor() {
+    this.baseUrl = config.API_BASE_URL;
+    this.fplUrl = config.FPL_API_URL;
+    
+    // Create axios instance with default config
+    this.client = axios.create({
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+        'Accept': 'application/json',
+      }
+    });
+
+    // Cache for bootstrap data
+    this._bootstrapData = null;
+    this._gameweekDates = null;
+  }
+
+  async getBootstrapStatic() {
+    if (!this._bootstrapData) {
+      const response = await this.client.get(`${this.baseUrl}/bootstrap-static`);
+      this._bootstrapData = response.data;
+    }
+    return this._bootstrapData;
+  }
+
+  async getLeagueDetails(leagueId) {
+    const response = await this.client.get(`${this.baseUrl}/league/${leagueId}/details`);
+    return response.data;
+  }
+
+  async getEntryEvent(entryId, eventId) {
+    const response = await this.client.get(`${this.baseUrl}/entry/${entryId}/event/${eventId}`);
+    return response.data;
+  }
+
+  async getEntryHistory(entryId) {
+    const response = await this.client.get(`${this.baseUrl}/entry/${entryId}/history`);
+    return response.data;
+  }
+
+  async getGame() {
+    const response = await this.client.get(`${this.baseUrl}/game`);
+    return response.data;
+  }
+
+  async getCurrentGameweek() {
+    const gameData = await this.getGame();
+    return gameData.current_event ?? 1;
+  }
+
+  async getGameweekDates() {
+    if (this._gameweekDates) return this._gameweekDates;
+
+    const bootstrap = await this.getBootstrapStatic();
+    const eventsContainer = bootstrap.events ?? {};
+    
+    // Events can be a dict with 'data' or a list
+    const events = Array.isArray(eventsContainer) 
+      ? eventsContainer 
+      : (eventsContainer.data ?? []);
+
+    this._gameweekDates = {};
+    
+    for (const event of events) {
+      const gwId = event.id;
+      const deadline = event.deadline_time;
+      
+      if (gwId && deadline) {
+        try {
+          const dt = new Date(deadline);
+          this._gameweekDates[gwId] = {
+            month: dt.toLocaleString('en-US', { month: 'long' }),
+            monthNum: dt.getMonth() + 1,
+            year: dt.getFullYear(),
+            date: dt
+          };
+        } catch (e) {
+          // Skip invalid dates
+        }
+      }
+    }
+    
+    return this._gameweekDates;
+  }
+
+  async getPlayersMap() {
+    const bootstrap = await this.getBootstrapStatic();
+    const elements = bootstrap.elements ?? [];
+    return Object.fromEntries(elements.map(p => [p.id, p]));
+  }
+
+  async getTeamsMap() {
+    const bootstrap = await this.getBootstrapStatic();
+    const teams = bootstrap.teams ?? [];
+    return Object.fromEntries(teams.map(t => [t.id, t]));
+  }
+
+  async getEventLive(eventId) {
+    const response = await this.client.get(`${this.baseUrl}/event/${eventId}/live`);
+    return response.data;
+  }
+
+  async getFixtures() {
+    // Fixtures endpoint is only on the main FPL API
+    const response = await this.client.get(`${this.fplUrl}/fixtures/`);
+    return response.data;
+  }
+
+  async getFplBootstrap() {
+    const response = await this.client.get(`${this.fplUrl}/bootstrap-static/`);
+    return response.data;
+  }
+
+  async getExpectedPointsMap() {
+    const fplData = await this.getFplBootstrap();
+    const elements = fplData.elements ?? [];
+    
+    return Object.fromEntries(elements.map(p => [
+      p.id,
+      {
+        epNext: parseFloat(p.ep_next) || 0,
+        epThis: parseFloat(p.ep_this) || 0,
+        webName: p.web_name ?? '',
+        form: parseFloat(p.form) || 0,
+        news: p.news ?? '',
+        chanceOfPlaying: p.chance_of_playing_next_round
+      }
+    ]));
+  }
+
+  async getAllPlayersEp() {
+    const fplData = await this.getFplBootstrap();
+    const elements = fplData.elements ?? [];
+    const teams = Object.fromEntries((fplData.teams ?? []).map(t => [t.id, t]));
+    const positions = { 1: 'GK', 2: 'DEF', 3: 'MID', 4: 'FWD' };
+
+    const players = elements.map(p => {
+      const epNext = parseFloat(p.ep_next) || 0;
+      const teamInfo = teams[p.team] ?? {};
+
+      return {
+        id: p.id,
+        name: p.web_name ?? '',
+        full_name: `${p.first_name ?? ''} ${p.second_name ?? ''}`.trim(),
+        team: teamInfo.short_name ?? '',
+        team_name: teamInfo.name ?? '',
+        position: positions[p.element_type] ?? '',
+        ep_next: epNext,
+        form: parseFloat(p.form) || 0,
+        news: p.news ?? '',
+        chance_of_playing: p.chance_of_playing_next_round,
+        total_points: p.total_points ?? 0
+      };
+    });
+
+    return players.sort((a, b) => b.ep_next - a.ep_next);
+  }
+}
+

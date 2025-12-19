@@ -1,0 +1,540 @@
+/**
+ * League Data Processor
+ * Processes league data for display and analysis
+ * Note: Response keys use snake_case to match frontend expectations
+ */
+
+export class LeagueDataProcessor {
+  constructor(client) {
+    this.client = client;
+  }
+
+  async getLeagueStandings(leagueId) {
+    const leagueData = await this.client.getLeagueDetails(leagueId);
+    const standings = leagueData.standings ?? [];
+    const leagueEntries = leagueData.league_entries ?? [];
+
+    // Create entry lookup
+    const entryLookup = Object.fromEntries(leagueEntries.map(e => [e.id, e]));
+
+    const processed = standings.map((standing, idx) => {
+      const entryId = standing.league_entry;
+      const entryInfo = entryLookup[entryId] ?? {};
+
+      const lastRank = standing.last_rank ?? idx + 1;
+      const currentRank = standing.rank ?? idx + 1;
+
+      let movement;
+      if (lastRank > currentRank) movement = 'up';
+      else if (lastRank < currentRank) movement = 'down';
+      else movement = 'same';
+
+      return {
+        rank: currentRank,
+        movement,
+        entry_id: entryInfo.entry_id ?? entryId,
+        entry_name: entryInfo.entry_name ?? 'Unknown',
+        player_name: `${entryInfo.player_first_name ?? ''} ${entryInfo.player_last_name ?? ''}`.trim(),
+        short_name: entryInfo.short_name ?? '',
+        gw_points: standing.event_total ?? 0,
+        total_points: standing.total ?? 0,
+        matches_won: standing.matches_won ?? 0,
+        matches_drawn: standing.matches_drawn ?? 0,
+        matches_lost: standing.matches_lost ?? 0,
+        points_for: standing.points_for ?? 0,
+        points_against: standing.points_against ?? 0
+      };
+    });
+
+    return processed.sort((a, b) => a.rank - b.rank);
+  }
+
+  async getMonthlyPoints(leagueId) {
+    const leagueData = await this.client.getLeagueDetails(leagueId);
+    const leagueEntries = leagueData.league_entries ?? [];
+    const gwDates = await this.client.getGameweekDates();
+    const currentGw = await this.client.getCurrentGameweek();
+
+    // Calculate total GWs per month and played GWs per month
+    const monthGwTotals = {};
+    const monthGwPlayed = {};
+
+    for (const [gwIdStr, info] of Object.entries(gwDates)) {
+      const gwId = parseInt(gwIdStr);
+      const monthKey = `${info.year}-${String(info.monthNum).padStart(2, '0')}`;
+      
+      monthGwTotals[monthKey] = (monthGwTotals[monthKey] ?? 0) + 1;
+      if (gwId <= currentGw) {
+        monthGwPlayed[monthKey] = (monthGwPlayed[monthKey] ?? 0) + 1;
+      }
+    }
+
+    // Initialize monthly data structure
+    const monthlyData = {};
+
+    for (const entry of leagueEntries) {
+      const entryId = entry.entry_id;
+      const entryName = entry.entry_name ?? 'Unknown';
+      const playerName = `${entry.player_first_name ?? ''} ${entry.player_last_name ?? ''}`.trim();
+
+      if (!entryId) continue;
+
+      try {
+        const history = await this.client.getEntryHistory(entryId);
+        const historyData = history.history ?? [];
+
+        for (const gwData of historyData) {
+          const gw = gwData.event;
+          const points = gwData.points ?? 0;
+
+          if (gw && gwDates[gw]) {
+            const monthInfo = gwDates[gw];
+            const monthKey = `${monthInfo.year}-${String(monthInfo.monthNum).padStart(2, '0')}`;
+            const monthName = `${monthInfo.month} ${monthInfo.year}`;
+
+            if (!monthlyData[monthKey]) {
+              monthlyData[monthKey] = {
+                month_name: monthName,
+                month_key: monthKey,
+                entries: {}
+              };
+            }
+
+            if (!monthlyData[monthKey].entries[entryId]) {
+              monthlyData[monthKey].entries[entryId] = {
+                entry_id: entryId,
+                entry_name: entryName,
+                player_name: playerName,
+                total_points: 0,
+                gameweeks: []
+              };
+            }
+
+            monthlyData[monthKey].entries[entryId].total_points += points;
+            monthlyData[monthKey].entries[entryId].gameweeks.push({ gw, points });
+          }
+        }
+      } catch (e) {
+        console.error(`Error fetching history for entry ${entryId}:`, e.message);
+      }
+    }
+
+    // Process and sort monthly data
+    const result = Object.keys(monthlyData)
+      .sort()
+      .map(monthKey => {
+        const monthInfo = monthlyData[monthKey];
+        const entriesList = Object.values(monthInfo.entries);
+        const entriesSorted = entriesList.sort((a, b) => b.total_points - a.total_points);
+
+        // Add rank
+        entriesSorted.forEach((entry, idx) => {
+          entry.rank = idx + 1;
+        });
+
+        return {
+          month_name: monthInfo.month_name,
+          month_key: monthKey,
+          entries: entriesSorted,
+          winner: entriesSorted[0] ?? null,
+          total_gws: monthGwTotals[monthKey] ?? 0,
+          played_gws: monthGwPlayed[monthKey] ?? 0
+        };
+      });
+
+    return result;
+  }
+
+  async getLeagueInfo(leagueId) {
+    const leagueData = await this.client.getLeagueDetails(leagueId);
+    const leagueInfo = leagueData.league ?? {};
+    return {
+      name: leagueInfo.name ?? 'Unknown League',
+      id: leagueId
+    };
+  }
+
+  async getBenchPoints(leagueId) {
+    const leagueData = await this.client.getLeagueDetails(leagueId);
+    const leagueEntries = leagueData.league_entries ?? [];
+    const currentGw = await this.client.getCurrentGameweek();
+    const playersMap = await this.client.getPlayersMap();
+
+    // Cache live event data
+    const liveDataCache = {};
+
+    const getPlayerPoints = async (playerId, gw) => {
+      if (!liveDataCache[gw]) {
+        try {
+          const liveData = await this.client.getEventLive(gw);
+          const elements = liveData.elements ?? {};
+
+          // Handle both list and dict formats
+          if (Array.isArray(elements)) {
+            liveDataCache[gw] = Object.fromEntries(
+              elements.map(e => [e.id, e.stats?.total_points ?? 0])
+            );
+          } else {
+            liveDataCache[gw] = Object.fromEntries(
+              Object.entries(elements).map(([k, v]) => [
+                parseInt(k),
+                v.stats?.total_points ?? 0
+              ])
+            );
+          }
+        } catch (e) {
+          console.error(`Error fetching live data for GW ${gw}:`, e.message);
+          liveDataCache[gw] = {};
+        }
+      }
+      return liveDataCache[gw][playerId] ?? 0;
+    };
+
+    const results = [];
+
+    for (const entry of leagueEntries) {
+      const entryId = entry.entry_id;
+      const entryName = entry.entry_name ?? 'Unknown';
+      const playerName = `${entry.player_first_name ?? ''} ${entry.player_last_name ?? ''}`.trim();
+
+      if (!entryId) continue;
+
+      const entryData = {
+        entry_id: entryId,
+        entry_name: entryName,
+        player_name: playerName,
+        total_bench_points: 0,
+        gameweeks: [],
+        worst_gw: null,
+        worst_gw_points: 0
+      };
+
+      for (let gw = 1; gw <= currentGw; gw++) {
+        try {
+          const eventData = await this.client.getEntryEvent(entryId, gw);
+          const picks = eventData.picks ?? [];
+
+          let gwBenchPoints = 0;
+          const benchPlayers = [];
+
+          for (const pick of picks) {
+            const position = pick.position ?? 0;
+            // Positions 12-15 are bench
+            if (position >= 12) {
+              const playerId = pick.element;
+              const points = await getPlayerPoints(playerId, gw);
+              const playerInfo = playersMap[playerId] ?? {};
+              const playerNameDisplay = playerInfo.web_name ?? `Player ${playerId}`;
+
+              gwBenchPoints += points;
+              benchPlayers.push({ name: playerNameDisplay, points });
+            }
+          }
+
+          entryData.total_bench_points += gwBenchPoints;
+          entryData.gameweeks.push({
+            gw,
+            bench_points: gwBenchPoints,
+            players: benchPlayers
+          });
+
+          if (gwBenchPoints > entryData.worst_gw_points) {
+            entryData.worst_gw_points = gwBenchPoints;
+            entryData.worst_gw = gw;
+          }
+        } catch (e) {
+          console.error(`Error fetching GW ${gw} for entry ${entryId}:`, e.message);
+        }
+      }
+
+      // Calculate average
+      const playedGws = entryData.gameweeks.length;
+      entryData.avg_bench_points = playedGws > 0
+        ? Math.round((entryData.total_bench_points / playedGws) * 10) / 10
+        : 0;
+
+      results.push(entryData);
+    }
+
+    // Sort by total bench points (most wasted first)
+    results.sort((a, b) => b.total_bench_points - a.total_bench_points);
+
+    // Add rank
+    results.forEach((entry, idx) => {
+      entry.rank = idx + 1;
+    });
+
+    return {
+      current_gw: currentGw,
+      entries: results
+    };
+  }
+
+  async getInFormPlayers(numGws = 5, topN = 10) {
+    const currentGw = await this.client.getCurrentGameweek();
+    const playersMap = await this.client.getPlayersMap();
+    const teamsMap = await this.client.getTeamsMap();
+
+    // Determine GW range
+    const startGw = Math.max(1, currentGw - numGws + 1);
+    const gwRange = Array.from({ length: currentGw - startGw + 1 }, (_, i) => startGw + i);
+
+    // Collect points for each player
+    const playerPoints = {};
+
+    for (const gw of gwRange) {
+      try {
+        const liveData = await this.client.getEventLive(gw);
+        const elements = liveData.elements ?? {};
+
+        for (const [playerIdStr, playerData] of Object.entries(elements)) {
+          const playerId = parseInt(playerIdStr);
+          const points = playerData.stats?.total_points ?? 0;
+
+          if (!playerPoints[playerId]) {
+            playerPoints[playerId] = { gwPoints: {}, total: 0 };
+          }
+
+          playerPoints[playerId].gwPoints[gw] = points;
+          playerPoints[playerId].total += points;
+        }
+      } catch (e) {
+        console.error(`Error fetching live data for GW ${gw}:`, e.message);
+      }
+    }
+
+    // Build result list
+    const results = Object.entries(playerPoints).map(([playerIdStr, data]) => {
+      const playerId = parseInt(playerIdStr);
+      const playerInfo = playersMap[playerId] ?? {};
+      const teamInfo = teamsMap[playerInfo.team] ?? {};
+
+      const gwBreakdown = gwRange.map(gw => ({
+        gw,
+        points: data.gwPoints[gw] ?? 0
+      }));
+
+      return {
+        player_id: playerId,
+        name: playerInfo.web_name ?? `Player ${playerId}`,
+        full_name: `${playerInfo.first_name ?? ''} ${playerInfo.second_name ?? ''}`.trim(),
+        team: teamInfo.short_name ?? '',
+        position: this._getPositionName(playerInfo.element_type ?? 0),
+        total_points: data.total,
+        gameweeks: gwBreakdown
+      };
+    });
+
+    // Sort and take top N
+    const topResults = results
+      .sort((a, b) => b.total_points - a.total_points)
+      .slice(0, topN);
+
+    // Add rank
+    topResults.forEach((player, idx) => {
+      player.rank = idx + 1;
+    });
+
+    return {
+      current_gw: currentGw,
+      gw_range: gwRange,
+      players: topResults
+    };
+  }
+
+  _getPositionName(elementType) {
+    const positions = { 1: 'GK', 2: 'DEF', 3: 'MID', 4: 'FWD' };
+    return positions[elementType] ?? '';
+  }
+
+  async getFixtureDifficulty(numGws = 3) {
+    const currentGw = await this.client.getCurrentGameweek();
+    const teamsMap = await this.client.getTeamsMap();
+    const fixtures = await this.client.getFixtures();
+
+    const upcomingGws = Array.from({ length: numGws }, (_, i) => currentGw + 1 + i);
+
+    // Build team fixtures
+    const teamFixtures = {};
+    for (const [teamId, teamInfo] of Object.entries(teamsMap)) {
+      teamFixtures[teamId] = { team: teamInfo, fixtures: [] };
+    }
+
+    for (const fixture of fixtures) {
+      const gw = fixture.event;
+      if (!upcomingGws.includes(gw)) continue;
+
+      const homeTeam = fixture.team_h;
+      const awayTeam = fixture.team_a;
+      const homeDiff = fixture.team_h_difficulty ?? 3;
+      const awayDiff = fixture.team_a_difficulty ?? 3;
+
+      // Add for home team
+      if (teamFixtures[homeTeam]) {
+        const awayTeamInfo = teamsMap[awayTeam] ?? {};
+        teamFixtures[homeTeam].fixtures.push({
+          gw,
+          opponent: awayTeamInfo.short_name ?? '???',
+          opponent_full: awayTeamInfo.name ?? 'Unknown',
+          is_home: true,
+          difficulty: homeDiff
+        });
+      }
+
+      // Add for away team
+      if (teamFixtures[awayTeam]) {
+        const homeTeamInfo = teamsMap[homeTeam] ?? {};
+        teamFixtures[awayTeam].fixtures.push({
+          gw,
+          opponent: homeTeamInfo.short_name ?? '???',
+          opponent_full: homeTeamInfo.name ?? 'Unknown',
+          is_home: false,
+          difficulty: awayDiff
+        });
+      }
+    }
+
+    // Calculate average difficulty
+    const results = Object.entries(teamFixtures).map(([teamId, data]) => {
+      const fixturesList = data.fixtures.sort((a, b) => a.gw - b.gw);
+      const avgDiff = fixturesList.length > 0
+        ? fixturesList.reduce((sum, f) => sum + f.difficulty, 0) / fixturesList.length
+        : 3;
+
+      return {
+        team_id: parseInt(teamId),
+        team_name: data.team.name ?? 'Unknown',
+        team_short: data.team.short_name ?? '???',
+        fixtures: fixturesList,
+        avg_difficulty: Math.round(avgDiff * 100) / 100
+      };
+    });
+
+    // Sort by average difficulty (easiest first)
+    results.sort((a, b) => a.avg_difficulty - b.avg_difficulty);
+
+    // Add rank
+    results.forEach((team, idx) => {
+      team.rank = idx + 1;
+    });
+
+    return {
+      current_gw: currentGw,
+      upcoming_gws: upcomingGws,
+      teams: results
+    };
+  }
+
+  async getPredictions(leagueId) {
+    const leagueData = await this.client.getLeagueDetails(leagueId);
+    const leagueEntries = leagueData.league_entries ?? [];
+    const currentGw = await this.client.getCurrentGameweek();
+    const nextGw = currentGw + 1;
+
+    const draftPlayers = await this.client.getPlayersMap();
+    const teamsMap = await this.client.getTeamsMap();
+
+    // Get expected points from main FPL API
+    let fplEpMap = {};
+    try {
+      fplEpMap = await this.client.getExpectedPointsMap();
+    } catch (e) {
+      console.error('Error fetching FPL expected points:', e.message);
+    }
+
+    // Build name-to-ep mapping for cross-referencing
+    const nameToEp = {};
+    for (const data of Object.values(fplEpMap)) {
+      nameToEp[data.webName.toLowerCase()] = data;
+    }
+
+    const results = [];
+
+    for (const entry of leagueEntries) {
+      const entryId = entry.entry_id;
+      const entryName = entry.entry_name ?? 'Unknown';
+      const playerName = `${entry.player_first_name ?? ''} ${entry.player_last_name ?? ''}`.trim();
+
+      if (!entryId) continue;
+
+      try {
+        const eventData = await this.client.getEntryEvent(entryId, currentGw);
+        const picks = eventData.picks ?? [];
+
+        const startingXi = [];
+        const bench = [];
+        let startingTotal = 0;
+        let benchTotal = 0;
+        const flaggedPlayers = [];
+
+        for (const pick of picks) {
+          const playerId = pick.element;
+          const position = pick.position ?? 0;
+          const playerInfo = draftPlayers[playerId] ?? {};
+          const playerWebName = playerInfo.web_name ?? `Player ${playerId}`;
+          const teamInfo = teamsMap[playerInfo.team] ?? {};
+
+          // Get expected points by matching player name
+          const epData = nameToEp[playerWebName.toLowerCase()] ?? {};
+          const epNext = epData.epNext ?? 0;
+          const chance = epData.chanceOfPlaying;
+          const news = epData.news ?? '';
+
+          const playerData = {
+            id: playerId,
+            name: playerWebName,
+            team: teamInfo.short_name ?? '',
+            position: this._getPositionName(playerInfo.element_type ?? 0),
+            ep_next: epNext,
+            chance_of_playing: chance,
+            news,
+            slot: position
+          };
+
+          if (position <= 11) {
+            startingXi.push(playerData);
+            startingTotal += epNext;
+          } else {
+            bench.push(playerData);
+            benchTotal += epNext;
+            // Flag bench players with high expected points
+            if (epNext >= 4) {
+              flaggedPlayers.push(playerData);
+            }
+          }
+        }
+
+        // Sort by slot position
+        startingXi.sort((a, b) => a.slot - b.slot);
+        bench.sort((a, b) => a.slot - b.slot);
+
+        results.push({
+          entry_id: entryId,
+          entry_name: entryName,
+          player_name: playerName,
+          predicted_points: Math.round(startingTotal * 10) / 10,
+          bench_points: Math.round(benchTotal * 10) / 10,
+          starting_xi: startingXi,
+          bench,
+          flagged_bench: flaggedPlayers
+        });
+      } catch (e) {
+        console.error(`Error fetching predictions for entry ${entryId}:`, e.message);
+      }
+    }
+
+    // Sort by predicted points
+    results.sort((a, b) => b.predicted_points - a.predicted_points);
+
+    // Add rank
+    results.forEach((entry, idx) => {
+      entry.rank = idx + 1;
+    });
+
+    return {
+      current_gw: currentGw,
+      next_gw: nextGw,
+      entries: results
+    };
+  }
+}

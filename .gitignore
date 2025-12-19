@@ -1,7 +1,15 @@
 # Environment variables (contains sensitive data)
 .env
 
-# Python
+# Node.js
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.npm
+*.tgz
+
+# Python (legacy - can remove after migration confirmed)
 __pycache__/
 *.py[cod]
 *$py.class
