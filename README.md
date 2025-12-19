@@ -1,6 +1,6 @@
 # FPL Draft Tracker
 
-A web application to track your Fantasy Premier League Draft league standings, analyze performance, and get insights on player form and fixtures.
+A Progressive Web App (PWA) to track your Fantasy Premier League Draft league standings, analyze performance, view live updates, and get insights on player form and fixtures.
 
 ## Features
 
@@ -16,34 +16,58 @@ A web application to track your Fantasy Premier League Draft league standings, a
 - Track monthly winners with crown badges
 - Gameweek breakdown per month
 
-### Expected Points (Predictions)
+### Stats Tab
 
-- **Player EP**: Top 5 players by expected points for next GW
+#### Player Expected Points
+
+- Top 5 players by expected points for next GW
 - Search for any player's expected points
-- **Team EP**: Predicted points for each manager's starting XI
+- Real-time search filtering
+
+#### Team Expected Points
+
+- Predicted points for each manager's starting XI
 - Flagged bench players with high expected points
 - Expandable squad breakdown view
 
-### In Form Players
+#### In Form Players
 
 - Top 10 players based on recent form (last 5 gameweeks)
 - Points breakdown per gameweek
 - Position and team info
 - Color-coded point totals
 
-### Bench Points
+#### Fixture Difficulty
+
+- Upcoming fixtures for all PL teams (next 3 GWs)
+- Color-coded difficulty ratings (easy/medium/hard)
+- Teams ranked by average fixture difficulty
+- Home/Away indicators
+
+#### Bench Points
 
 - Track points left on the bench per manager
 - Total, average, and worst gameweek stats
 - Expandable per-gameweek breakdown
 - Identify managers leaving the most points on bench
 
-### Fixture Difficulty
+### Live Updates Tab 🆕
 
-- Upcoming fixtures for all PL teams (next 3 GWs)
-- Color-coded difficulty ratings (easy/medium/hard)
-- Teams ranked by average fixture difficulty
-- Home/Away indicators
+- **Pitch View**: Visual formation display with team jerseys
+- **Live Points**: Real-time points for each player (updates every 30 seconds)
+- **Event Icons**: Goals ⚽, assists 🅰️, clean sheets 🛡️, cards 🟨🟥
+- **Bonus Points**: Provisional bonus shown as superscript (+3, +2, +1)
+- **Team Selector**: Switch between any team in your league
+- **Default Team**: Star your favorite team for auto-selection
+- **Bench Display**: See bench points too
+
+### PWA Features 🆕
+
+- **Installable**: Add to home screen on iOS/Android
+- **Pull to Refresh**: Native-feeling refresh gesture on mobile
+- **Offline Support**: Static assets cached for faster loads
+- **URL Navigation**: Deep links to tabs (e.g., `#live`, `#stats/bench`)
+- **Tab Persistence**: Refresh stays on current tab
 
 ## Setup
 
@@ -75,7 +99,14 @@ The app will start at `http://localhost:5050`
 4. Navigate between tabs:
    - **Standings**: Current league table
    - **Monthly**: Points per month
-   - **Stats**: Contains sub-tabs for Expected Points, In Form Players, Fixtures, and Bench Points
+   - **Stats**: Expected Points, In Form Players, Fixtures, Bench Points
+   - **Live**: Real-time pitch view with live points
+
+**Installing as PWA:**
+
+- **iOS**: Open in Safari → Share → "Add to Home Screen"
+- **Android**: Chrome menu → "Add to Home Screen"
+- **Desktop**: Click install icon in address bar
 
 **Finding your League ID:**
 
@@ -86,17 +117,18 @@ The app will start at `http://localhost:5050`
 
 ## API Endpoints
 
-| Endpoint                           | Description                                 |
-| ---------------------------------- | ------------------------------------------- |
-| `GET /api/league/<id>/info`        | Get league name and basic info              |
-| `GET /api/league/<id>/standings`   | Get current standings                       |
-| `GET /api/league/<id>/monthly`     | Get monthly points breakdown                |
-| `GET /api/league/<id>/bench`       | Get bench points for all managers           |
-| `GET /api/league/<id>/predictions` | Get predicted points for next GW            |
-| `GET /api/gameweek/current`        | Get current gameweek number                 |
-| `GET /api/players/in-form`         | Get top in-form players (query: gws, top)   |
-| `GET /api/players/expected-points` | Get all players with expected points        |
-| `GET /api/fixtures/difficulty`     | Get fixture difficulty ratings (query: gws) |
+| Endpoint                              | Description                                 |
+| ------------------------------------- | ------------------------------------------- |
+| `GET /api/league/<id>/info`           | Get league name and basic info              |
+| `GET /api/league/<id>/standings`      | Get current standings                       |
+| `GET /api/league/<id>/monthly`        | Get monthly points breakdown                |
+| `GET /api/league/<id>/bench`          | Get bench points for all managers           |
+| `GET /api/league/<id>/predictions`    | Get predicted points for next GW            |
+| `GET /api/league/<id>/live/<entryId>` | Get live points for a specific team         |
+| `GET /api/gameweek/current`           | Get current gameweek number                 |
+| `GET /api/players/in-form`            | Get top in-form players (query: gws, top)   |
+| `GET /api/players/expected-points`    | Get all players with expected points        |
+| `GET /api/fixtures/difficulty`        | Get fixture difficulty ratings (query: gws) |
 
 ## Project Structure
 
@@ -113,8 +145,11 @@ fpl-draft-tracker/
 │   └── index.html        # Main HTML template
 └── static/
     ├── styles.css        # Styling
-    ├── app.js            # Frontend JavaScript
-    └── favicon.png       # App icon
+    ├── app.js            # Frontend JavaScript (SPA)
+    ├── manifest.json     # PWA manifest
+    ├── sw.js             # Service worker
+    ├── favicon.png       # App icon
+    └── icons/            # PWA icons
 ```
 
 ## Deployment
@@ -126,11 +161,16 @@ The app is configured for deployment on Vercel. Simply connect your repository a
 - **Backend**: Node.js/Express
 - **Frontend**: Vanilla JavaScript (SPA)
 - **Styling**: Custom CSS with CSS variables
-- **API**: FPL Draft API (draft.premierleague.com) + Main FPL API
+- **API**: FPL Draft API + Main FPL API
+- **PWA**: Service Worker, Web App Manifest
+- **Pull to Refresh**: pulltorefresh.js
 
 ## Notes
 
-- League data is cached during each session to minimize API calls
-- Bench points and fixture data are lazy-loaded when their tabs are accessed
-- The app stores your League ID in localStorage for convenience
-- Mobile-responsive design for all tables and views
+- **API Delay**: FPL API has a 2-5 minute delay compared to real-time match events
+- **Live Updates**: Data refreshes every 30 seconds when on Live tab
+- **Bonus Points**: Shown as provisional during matches, finalized ~1 hour after
+- **Caching**: League data cached during session to minimize API calls
+- **Lazy Loading**: Heavy data (bench points, fixtures) loaded on demand
+- **LocalStorage**: Stores league ID and default team preference
+- **Mobile-First**: Responsive design optimized for all screen sizes
