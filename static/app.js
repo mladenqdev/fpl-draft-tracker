@@ -975,7 +975,13 @@ class FPLDraftApp {
 
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
-      tooltip.classList.toggle("show");
+      const isShowing = tooltip.classList.toggle("show");
+
+      if (isShowing) {
+        // Position tooltip below the button
+        const rect = btn.getBoundingClientRect();
+        tooltip.style.top = rect.bottom + 8 + "px";
+      }
     });
 
     // Close tooltip when clicking outside
@@ -1159,6 +1165,7 @@ class FPLDraftApp {
     const indicator = document.getElementById("liveIndicator");
     const status = document.getElementById("liveStatus");
     const updated = document.getElementById("lastUpdated");
+    const updatedContainer = document.getElementById("liveUpdatedContainer");
 
     if (indicator) {
       indicator.classList.toggle("connected", connected);
@@ -1172,6 +1179,11 @@ class FPLDraftApp {
     if (updated && this.liveData) {
       const time = new Date(this.liveData.timestamp);
       updated.textContent = time.toLocaleTimeString();
+    }
+
+    // Show/hide last updated based on whether we have data
+    if (updatedContainer) {
+      updatedContainer.classList.toggle("hidden", !this.liveData);
     }
   }
 
