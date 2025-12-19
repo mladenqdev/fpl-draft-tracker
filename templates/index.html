@@ -4,7 +4,26 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>FPL Draft Tracker</title>
-    <link rel="icon" type="image/svg+xml" href="/static/favicon.png" />
+
+    <!-- PWA Meta Tags -->
+    <meta
+      name="description"
+      content="Track your FPL Draft league standings, stats, and live updates"
+    />
+    <meta name="theme-color" content="#37003c" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta
+      name="apple-mobile-web-app-status-bar-style"
+      content="black-translucent"
+    />
+    <meta name="apple-mobile-web-app-title" content="Draft Tracker" />
+
+    <!-- Icons -->
+    <link rel="icon" type="image/png" href="/static/favicon.png" />
+    <link rel="apple-touch-icon" href="/static/icons/icon-192.png" />
+    <link rel="manifest" href="/static/manifest.json" />
+
+    <!-- Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -41,6 +60,7 @@
         <button class="tab active" data-tab="standings">Standings</button>
         <button class="tab" data-tab="monthly">Monthly</button>
         <button class="tab" data-tab="stats">Stats</button>
+        <button class="tab" data-tab="live">Live</button>
       </nav>
 
       <!-- Main Content -->
@@ -178,6 +198,39 @@
             </div>
           </div>
         </section>
+
+        <!-- Live Tab -->
+        <section id="live-tab" class="tab-content">
+          <div class="card">
+            <div class="live-header">
+              <div class="live-status">
+                <span class="live-indicator" id="liveIndicator"></span>
+                <span id="liveStatus">Connecting...</span>
+                <button
+                  class="info-btn"
+                  id="liveInfoBtn"
+                  aria-label="Info about live updates"
+                >
+                  <span>ℹ</span>
+                </button>
+                <div class="info-tooltip" id="liveInfoTooltip">
+                  <p>Data refreshes every <strong>30 seconds</strong>.</p>
+                  <p>
+                    Note: The FPL API has a
+                    <strong>2-5 minute delay</strong> compared to real-time
+                    match events.
+                  </p>
+                </div>
+              </div>
+              <div class="live-updated">
+                Last updated: <span id="lastUpdated">-</span>
+              </div>
+            </div>
+            <div id="liveContainer">
+              <p class="empty-state">Select a team to view live points</p>
+            </div>
+          </div>
+        </section>
       </main>
 
       <!-- Loading Overlay -->
@@ -194,5 +247,18 @@
     </div>
 
     <script src="/static/app.js"></script>
+    <script>
+      // Register Service Worker for PWA
+      if ("serviceWorker" in navigator) {
+        window.addEventListener("load", () => {
+          navigator.serviceWorker
+            .register("/static/sw.js")
+            .then((reg) => console.log("Service Worker registered"))
+            .catch((err) =>
+              console.log("Service Worker registration failed:", err)
+            );
+        });
+      }
+    </script>
   </body>
 </html>

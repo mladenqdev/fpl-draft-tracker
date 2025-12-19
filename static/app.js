@@ -18,6 +18,12 @@ class FPLDraftApp {
     this.playerEpData = null;
     this.playerEpDataLoaded = false;
 
+    // Live tab state
+    this.liveData = null;
+    this.liveEntryId = null;
+    this.livePollingInterval = null;
+    this.lastLivePoints = {};
+
     this.init();
   }
 
@@ -63,6 +69,9 @@ class FPLDraftApp {
     this.playerSearch.addEventListener("input", (e) => {
       this.handlePlayerSearch(e.target.value);
     });
+
+    // Live info tooltip
+    this.setupLiveInfoTooltip();
 
     // Check for saved league ID or configured one
     this.checkConfig();
@@ -396,6 +405,11 @@ class FPLDraftApp {
   }
 
   switchTab(tabName) {
+    // Stop live polling when leaving live tab
+    if (this.currentTab === "live" && tabName !== "live") {
+      this.stopLivePolling();
+    }
+
     this.currentTab = tabName;
 
     // Update tab buttons
@@ -411,6 +425,11 @@ class FPLDraftApp {
     // Lazy load player EP data when stats tab is selected
     if (tabName === "stats" && !this.playerEpDataLoaded) {
       this.loadPlayerEpData();
+    }
+
+    // Initialize live tab when selected
+    if (tabName === "live" && this.leagueId) {
+      this.initLiveTab();
     }
   }
 
@@ -916,6 +935,341 @@ class FPLDraftApp {
     if (difficulty === 4) return "fdr-hard";
     return "fdr-very-hard";
   }
+
+  // ================== LIVE TAB METHODS ==================
+
+  initLiveTab() {
+    const container = document.getElementById("liveContainer");
+
+    // If we have standings data, show team selector
+    if (this.standingsData && this.standingsData.length > 0) {
+      // Load default team from localStorage if no team selected
+      if (!this.liveEntryId) {
+        const defaultTeam = localStorage.getItem("fpl_default_team");
+        if (defaultTeam) {
+          const teamExists = this.standingsData.some(
+            (e) => e.entry_id.toString() === defaultTeam
+          );
+          if (teamExists) {
+            this.liveEntryId = parseInt(defaultTeam);
+          }
+        }
+      }
+
+      this.renderLiveTeamSelector();
+
+      // Load data if team is selected
+      if (this.liveEntryId) {
+        this.loadLiveData();
+      }
+    } else {
+      container.innerHTML =
+        '<p class="empty-state">Load a league first to view live updates</p>';
+    }
+  }
+
+  setupLiveInfoTooltip() {
+    const btn = document.getElementById("liveInfoBtn");
+    const tooltip = document.getElementById("liveInfoTooltip");
+    if (!btn || !tooltip) return;
+
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      tooltip.classList.toggle("show");
+    });
+
+    // Close tooltip when clicking outside
+    document.addEventListener("click", (e) => {
+      if (!btn.contains(e.target) && !tooltip.contains(e.target)) {
+        tooltip.classList.remove("show");
+      }
+    });
+  }
+
+  renderLiveTeamSelector() {
+    const container = document.getElementById("liveContainer");
+    const defaultTeam = localStorage.getItem("fpl_default_team");
+    const isDefault =
+      this.liveEntryId && this.liveEntryId.toString() === defaultTeam;
+
+    const selectorHtml = `
+      <div class="live-team-selector">
+        <select class="team-select" id="liveTeamSelect">
+          <option value="" disabled ${
+            !this.liveEntryId ? "selected" : ""
+          }>Select a team...</option>
+          ${this.standingsData
+            .map(
+              (entry) => `
+            <option value="${entry.entry_id}" ${
+                entry.entry_id === this.liveEntryId ? "selected" : ""
+              }>
+              ${this.escapeHtml(entry.entry_name)} (${this.escapeHtml(
+                entry.player_name
+              )})
+            </option>
+          `
+            )
+            .join("")}
+        </select>
+        <button class="default-team-btn ${
+          isDefault ? "is-default" : ""
+        }" id="setDefaultTeam" title="${
+      isDefault ? "Remove as default" : "Set as default team"
+    }">
+          <span class="star-icon">${isDefault ? "★" : "☆"}</span>
+        </button>
+      </div>
+      <div id="livePitchContainer">
+        ${
+          this.liveEntryId
+            ? `
+          <div class="loading-stats">
+            <div class="spinner-small"></div>
+            <p>Loading live data...</p>
+          </div>
+        `
+            : `
+          <p class="empty-state">Select a team to view live points</p>
+        `
+        }
+      </div>
+    `;
+
+    container.innerHTML = selectorHtml;
+
+    // Add change listener
+    document
+      .getElementById("liveTeamSelect")
+      .addEventListener("change", (e) => {
+        const value = e.target.value;
+        if (value) {
+          this.liveEntryId = parseInt(value);
+          this.lastLivePoints = {};
+          this.loadLiveData();
+          this.updateDefaultButton();
+        }
+      });
+
+    // Add default team button listener
+    document.getElementById("setDefaultTeam").addEventListener("click", () => {
+      if (!this.liveEntryId) return;
+
+      const currentDefault = localStorage.getItem("fpl_default_team");
+      if (currentDefault === this.liveEntryId.toString()) {
+        localStorage.removeItem("fpl_default_team");
+      } else {
+        localStorage.setItem("fpl_default_team", this.liveEntryId.toString());
+      }
+      this.updateDefaultButton();
+    });
+  }
+
+  updateDefaultButton() {
+    const btn = document.getElementById("setDefaultTeam");
+    if (!btn) return;
+
+    const defaultTeam = localStorage.getItem("fpl_default_team");
+    const isDefault =
+      this.liveEntryId && this.liveEntryId.toString() === defaultTeam;
+
+    btn.classList.toggle("is-default", isDefault);
+    btn.title = isDefault ? "Remove as default" : "Set as default team";
+    btn.querySelector(".star-icon").textContent = isDefault ? "★" : "☆";
+  }
+
+  async loadLiveData() {
+    if (!this.leagueId || !this.liveEntryId) return;
+
+    try {
+      const response = await fetch(
+        `/api/league/${this.leagueId}/live/${this.liveEntryId}`
+      );
+      if (!response.ok) throw new Error("Failed to load live data");
+
+      const data = await response.json();
+      this.liveData = data;
+      this.renderPitch();
+      this.updateLiveStatus(true);
+
+      // Start polling
+      this.startLivePolling();
+    } catch (error) {
+      console.error("Error loading live data:", error);
+      document.getElementById("livePitchContainer").innerHTML = `
+        <p class="empty-state error-state">Failed to load live data: ${error.message}</p>
+      `;
+      this.updateLiveStatus(false);
+    }
+  }
+
+  startLivePolling() {
+    this.stopLivePolling();
+
+    // Poll every 30 seconds
+    this.livePollingInterval = setInterval(() => {
+      this.refreshLiveData();
+    }, 30000);
+  }
+
+  stopLivePolling() {
+    if (this.livePollingInterval) {
+      clearInterval(this.livePollingInterval);
+      this.livePollingInterval = null;
+    }
+  }
+
+  async refreshLiveData() {
+    if (!this.leagueId || !this.liveEntryId) return;
+
+    try {
+      const response = await fetch(
+        `/api/league/${this.leagueId}/live/${this.liveEntryId}`
+      );
+      if (!response.ok) return;
+
+      const data = await response.json();
+
+      // Check for point changes
+      const changes = this.detectPointChanges(data);
+
+      this.liveData = data;
+      this.renderPitch(changes);
+      this.updateLiveStatus(true);
+    } catch (error) {
+      console.error("Error refreshing live data:", error);
+    }
+  }
+
+  detectPointChanges(newData) {
+    const changes = {};
+
+    for (const player of [...newData.starting_xi, ...newData.bench]) {
+      const oldPoints = this.lastLivePoints[player.id];
+      if (oldPoints !== undefined && oldPoints !== player.points) {
+        changes[player.id] = player.points - oldPoints;
+      }
+      this.lastLivePoints[player.id] = player.points;
+    }
+
+    return changes;
+  }
+
+  updateLiveStatus(connected) {
+    const indicator = document.getElementById("liveIndicator");
+    const status = document.getElementById("liveStatus");
+    const updated = document.getElementById("lastUpdated");
+
+    if (indicator) {
+      indicator.classList.toggle("connected", connected);
+      indicator.classList.toggle("active", connected);
+    }
+
+    if (status) {
+      status.textContent = connected ? "Live" : "Disconnected";
+    }
+
+    if (updated && this.liveData) {
+      const time = new Date(this.liveData.timestamp);
+      updated.textContent = time.toLocaleTimeString();
+    }
+  }
+
+  renderPitch(changes = {}) {
+    if (!this.liveData) return;
+
+    const container = document.getElementById("livePitchContainer");
+    const data = this.liveData;
+
+    // Group players by position for formation
+    const gk = data.starting_xi.filter((p) => p.position === "GK");
+    const def = data.starting_xi.filter((p) => p.position === "DEF");
+    const mid = data.starting_xi.filter((p) => p.position === "MID");
+    const fwd = data.starting_xi.filter((p) => p.position === "FWD");
+
+    container.innerHTML = `
+      <div class="pitch-container">
+        <div class="pitch">
+          <div class="pitch-score-badge">
+            <span class="pitch-points">${data.total_points}</span>
+            <span class="pitch-formation">${data.formation}</span>
+          </div>
+          <div class="pitch-row gk">
+            ${gk.map((p) => this.renderPlayerCard(p, changes[p.id])).join("")}
+          </div>
+          <div class="pitch-row def">
+            ${def.map((p) => this.renderPlayerCard(p, changes[p.id])).join("")}
+          </div>
+          <div class="pitch-row mid">
+            ${mid.map((p) => this.renderPlayerCard(p, changes[p.id])).join("")}
+          </div>
+          <div class="pitch-row fwd">
+            ${fwd.map((p) => this.renderPlayerCard(p, changes[p.id])).join("")}
+          </div>
+        </div>
+        
+        <div class="bench-section">
+          <div class="bench-title">Bench (${data.bench_points} pts)</div>
+          <div class="bench-players">
+            ${data.bench
+              .map((p) => this.renderPlayerCard(p, changes[p.id]))
+              .join("")}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  renderPlayerCard(player, pointChange) {
+    const changeClass = pointChange ? "points-changed" : "";
+    const pointsClass = player.points > 0 ? "has-points" : "";
+    const bonusClass = player.bonus > 0 ? "bonus" : "";
+
+    // Build event icons
+    let events = "";
+    if (player.goals > 0) events += "⚽".repeat(player.goals);
+    if (player.assists > 0) events += "🅰️".repeat(player.assists);
+    if (player.clean_sheet > 0 && ["GK", "DEF"].includes(player.position))
+      events += "🛡️";
+    if (player.yellow_cards > 0) events += "🟨";
+    if (player.red_cards > 0) events += "🟥";
+    if (player.penalties_saved > 0) events += "🧤";
+    if (player.own_goals > 0) events += "😬";
+
+    return `
+      <div class="player-card ${changeClass}">
+        <div class="jersey">
+          ${this.renderJersey(player.team_color)}
+          ${player.is_captain ? '<span class="captain-badge">C</span>' : ""}
+          ${player.is_vice_captain ? '<span class="vice-badge">V</span>' : ""}
+        </div>
+        <div class="player-name-tag">${this.escapeHtml(player.name)}</div>
+        <div class="player-points-tag ${pointsClass} ${bonusClass}">
+          ${player.points}${
+      player.bonus > 0 ? `<sup>+${player.bonus}</sup>` : ""
+    }
+        </div>
+        ${events ? `<div class="player-events">${events}</div>` : ""}
+      </div>
+    `;
+  }
+
+  renderJersey(color) {
+    return `
+      <svg viewBox="0 0 50 50" xmlns="http://www.w3.org/2000/svg">
+        <path d="M10 15 L10 45 L40 45 L40 15 L35 10 L30 12 L25 10 L20 12 L15 10 Z" 
+              fill="${color}" stroke="#333" stroke-width="1"/>
+        <path d="M10 15 L5 20 L5 30 L10 28 Z" 
+              fill="${color}" stroke="#333" stroke-width="1"/>
+        <path d="M40 15 L45 20 L45 30 L40 28 Z" 
+              fill="${color}" stroke="#333" stroke-width="1"/>
+        <path d="M20 12 L25 10 L30 12" 
+              fill="none" stroke="#fff" stroke-width="2"/>
+      </svg>
+    `;
+  }
+
+  // ================== UTILITY METHODS ==================
 
   showLoading(show) {
     this.loadingOverlay.classList.toggle("hidden", !show);

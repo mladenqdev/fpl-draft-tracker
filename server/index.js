@@ -133,6 +133,17 @@ app.get('/api/players/expected-points', async (req, res) => {
   }
 });
 
+// Live updates endpoint
+app.get('/api/league/:leagueId/live/:entryId', async (req, res) => {
+  try {
+    const data = await processor.getLiveTeam(req.params.leagueId, parseInt(req.params.entryId));
+    res.json(data);
+  } catch (e) {
+    console.error('Error getting live data:', e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
 // Debug endpoints
 app.get('/api/debug/event/:eventId/live', async (req, res) => {
   try {

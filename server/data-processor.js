@@ -537,4 +537,147 @@ export class LeagueDataProcessor {
       entries: results
     };
   }
+
+  async getLiveTeam(leagueId, entryId) {
+    const currentGw = await this.client.getCurrentGameweek();
+    const playersMap = await this.client.getPlayersMap();
+    const teamsMap = await this.client.getTeamsMap();
+
+    // Get live points for current GW
+    let livePoints = {};
+    try {
+      const liveData = await this.client.getEventLive(currentGw);
+      const elements = liveData.elements ?? {};
+
+      if (Array.isArray(elements)) {
+        livePoints = Object.fromEntries(
+          elements.map(e => [e.id, e.stats ?? {}])
+        );
+      } else {
+        livePoints = Object.fromEntries(
+          Object.entries(elements).map(([k, v]) => [parseInt(k), v.stats ?? {}])
+        );
+      }
+    } catch (e) {
+      console.error('Error fetching live data:', e.message);
+    }
+
+    // Get team lineup
+    const eventData = await this.client.getEntryEvent(entryId, currentGw);
+    const picks = eventData.picks ?? [];
+
+    // Get league entry info
+    const leagueData = await this.client.getLeagueDetails(leagueId);
+    const leagueEntries = leagueData.league_entries ?? [];
+    const entryInfo = leagueEntries.find(e => e.entry_id === entryId) ?? {};
+
+    const teamColors = {
+      1: '#e30613',   // Arsenal
+      2: '#670e36',   // Aston Villa
+      3: '#da291c',   // Bournemouth
+      4: '#e30613',   // Brentford
+      5: '#0057b8',   // Brighton
+      6: '#034694',   // Chelsea
+      7: '#1b458f',   // Crystal Palace
+      8: '#003399',   // Everton
+      9: '#000000',   // Fulham
+      10: '#003090',  // Ipswich
+      11: '#003090',  // Leicester
+      12: '#c8102e',  // Liverpool
+      13: '#6cabdd',  // Man City
+      14: '#da291c',  // Man United
+      15: '#241f20',  // Newcastle
+      16: '#e53233',  // Nottingham Forest
+      17: '#d71920',  // Southampton
+      18: '#132257',  // Spurs
+      19: '#7a263a',  // West Ham
+      20: '#fdb913'   // Wolves
+    };
+
+    const startingXi = [];
+    const bench = [];
+    let totalPoints = 0;
+    let benchPoints = 0;
+
+    for (const pick of picks) {
+      const playerId = pick.element;
+      const position = pick.position ?? 0;
+      const isCaptain = pick.is_captain ?? false;
+      const isViceCaptain = pick.is_vice_captain ?? false;
+      const multiplier = pick.multiplier ?? 1;
+
+      const playerInfo = playersMap[playerId] ?? {};
+      const teamInfo = teamsMap[playerInfo.team] ?? {};
+      const stats = livePoints[playerId] ?? {};
+
+      const points = (stats.total_points ?? 0) * multiplier;
+
+      const playerData = {
+        id: playerId,
+        name: playerInfo.web_name ?? `Player ${playerId}`,
+        full_name: `${playerInfo.first_name ?? ''} ${playerInfo.second_name ?? ''}`.trim(),
+        team: teamInfo.short_name ?? '',
+        team_name: teamInfo.name ?? '',
+        team_id: playerInfo.team,
+        team_color: teamColors[playerInfo.team] ?? '#666666',
+        position: this._getPositionName(playerInfo.element_type ?? 0),
+        element_type: playerInfo.element_type ?? 0,
+        slot: position,
+        points,
+        raw_points: stats.total_points ?? 0,
+        multiplier,
+        is_captain: isCaptain,
+        is_vice_captain: isViceCaptain,
+        minutes: stats.minutes ?? 0,
+        goals: stats.goals_scored ?? 0,
+        assists: stats.assists ?? 0,
+        clean_sheet: stats.clean_sheets ?? 0,
+        bonus: stats.bonus ?? 0,
+        yellow_cards: stats.yellow_cards ?? 0,
+        red_cards: stats.red_cards ?? 0,
+        saves: stats.saves ?? 0,
+        own_goals: stats.own_goals ?? 0,
+        penalties_saved: stats.penalties_saved ?? 0,
+        penalties_missed: stats.penalties_missed ?? 0
+      };
+
+      if (position <= 11) {
+        startingXi.push(playerData);
+        totalPoints += points;
+      } else {
+        bench.push(playerData);
+        benchPoints += points;
+      }
+    }
+
+    // Sort starting XI by position for formation display
+    startingXi.sort((a, b) => a.slot - b.slot);
+    bench.sort((a, b) => a.slot - b.slot);
+
+    // Determine formation
+    const formation = this._getFormation(startingXi);
+
+    return {
+      current_gw: currentGw,
+      entry_id: entryId,
+      entry_name: entryInfo.entry_name ?? 'Unknown',
+      player_name: `${entryInfo.player_first_name ?? ''} ${entryInfo.player_last_name ?? ''}`.trim(),
+      total_points: totalPoints,
+      bench_points: benchPoints,
+      formation,
+      starting_xi: startingXi,
+      bench,
+      timestamp: new Date().toISOString()
+    };
+  }
+
+  _getFormation(startingXi) {
+    const counts = { DEF: 0, MID: 0, FWD: 0 };
+    for (const player of startingXi) {
+      if (counts[player.position] !== undefined) {
+        counts[player.position]++;
+      }
+    }
+    return `${counts.DEF}-${counts.MID}-${counts.FWD}`;
+  }
 }
