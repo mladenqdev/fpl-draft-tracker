@@ -33,14 +33,6 @@
     <link rel="stylesheet" href="/static/styles.css" />
   </head>
   <body>
-    <!-- Pull to Refresh Indicator -->
-    <div class="ptr-container" id="ptrContainer">
-      <div class="ptr-indicator">
-        <span class="ptr-icon">↻</span>
-        <span class="ptr-text">Pull to refresh</span>
-      </div>
-    </div>
-
     <div class="app">
       <!-- Header -->
       <header class="header">
@@ -255,6 +247,7 @@
     </div>
 
     <script src="/static/app.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pulltorefreshjs/0.1.22/index.umd.min.js"></script>
     <script>
       // Register Service Worker for PWA
       if ("serviceWorker" in navigator) {
@@ -265,6 +258,23 @@
             .catch((err) =>
               console.log("Service Worker registration failed:", err)
             );
+        });
+      }
+
+      // Pull to Refresh for PWA (especially iOS)
+      const standalone =
+        navigator.standalone ||
+        window.matchMedia("(display-mode: standalone)").matches;
+      if (standalone || true) {
+        // Enable for all for testing
+        PullToRefresh.init({
+          mainElement: "body",
+          onRefresh() {
+            window.location.reload();
+          },
+          instructionsPullToRefresh: "Pull to refresh",
+          instructionsReleaseToRefresh: "Release to refresh",
+          instructionsRefreshing: "Refreshing...",
         });
       }
     </script>

@@ -1445,76 +1445,28 @@ body {
   font-size: 15px;
 }
 
-/* Pull to Refresh */
+/* Pull to Refresh (pulltorefresh.js) */
 html,
 body {
   overscroll-behavior-y: none;
 }
 
-.ptr-container {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 0;
-  overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--bg-primary);
-  z-index: 9998;
-  transition: height 0.2s ease;
-  -webkit-transform: translateZ(0);
+.ptr--ptr {
+  background: var(--bg-primary) !important;
+  box-shadow: none !important;
 }
 
-.ptr-container.pulling {
-  height: var(--ptr-height, 0px);
+.ptr--box {
+  color: var(--text-secondary) !important;
+  font-family: var(--font-family) !important;
 }
 
-.ptr-container.refreshing {
-  height: 60px;
+.ptr--icon {
+  color: var(--accent-secondary) !important;
 }
 
-.ptr-indicator {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--text-secondary);
-  font-size: 14px;
-}
-
-.ptr-icon {
-  font-size: 20px;
-  transition: transform 0.2s ease;
-}
-
-.ptr-container.ready .ptr-icon {
-  transform: rotate(180deg);
-}
-
-.ptr-container.ready .ptr-text {
-  color: var(--accent-secondary);
-}
-
-.ptr-container.refreshing .ptr-icon {
-  animation: spin 1s linear infinite;
-}
-
-.ptr-container.refreshing .ptr-text::after {
-  content: "Refreshing...";
-}
-
-.ptr-container.refreshing .ptr-text {
-  font-size: 0;
-}
-
-@keyframes spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
+.ptr--text {
+  color: var(--text-secondary) !important;
 }
 
 /* Live Tab */
