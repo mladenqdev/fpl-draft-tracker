@@ -1354,19 +1354,33 @@ class FPLDraftApp {
 
   renderPlayerCard(player, pointChange) {
     const changeClass = pointChange ? "points-changed" : "";
-    const pointsClass = player.points > 0 ? "has-points" : "";
     const bonusClass = player.bonus > 0 ? "bonus" : "";
 
-    // Build event icons
+    // Determine if we should show points or fixture
+    const gameStarted = player.fixture_started || player.has_played;
+    const showFixture = !gameStarted && player.opponent;
+
+    // Points display logic
+    const pointsClass = gameStarted && player.points > 0 ? "has-points" : "";
+    const fixtureClass = showFixture ? "fixture-display" : "";
+
+    // Build fixture string like "EVE (A)" or "ARS (H)"
+    const fixtureText = player.opponent
+      ? `${player.opponent} (${player.is_home ? "H" : "A"})`
+      : "-";
+
+    // Build event icons (only show if game has started)
     let events = "";
-    if (player.goals > 0) events += "⚽".repeat(player.goals);
-    if (player.assists > 0) events += "🅰️".repeat(player.assists);
-    if (player.clean_sheet > 0 && ["GK", "DEF"].includes(player.position))
-      events += "🛡️";
-    if (player.yellow_cards > 0) events += "🟨";
-    if (player.red_cards > 0) events += "🟥";
-    if (player.penalties_saved > 0) events += "🧤";
-    if (player.own_goals > 0) events += "😬";
+    if (gameStarted) {
+      if (player.goals > 0) events += "⚽".repeat(player.goals);
+      if (player.assists > 0) events += "🅰️".repeat(player.assists);
+      if (player.clean_sheet > 0 && ["GK", "DEF"].includes(player.position))
+        events += "🛡️";
+      if (player.yellow_cards > 0) events += "🟨";
+      if (player.red_cards > 0) events += "🟥";
+      if (player.penalties_saved > 0) events += "🧤";
+      if (player.own_goals > 0) events += "😬";
+    }
 
     return `
       <div class="player-card ${changeClass}">
@@ -1376,9 +1390,9 @@ class FPLDraftApp {
           ${player.is_vice_captain ? '<span class="vice-badge">V</span>' : ""}
         </div>
         <div class="player-name-tag">${this.escapeHtml(player.name)}</div>
-        <div class="player-points-tag ${pointsClass} ${bonusClass}">
-          ${player.points}${
-      player.bonus > 0 ? `<sup>+${player.bonus}</sup>` : ""
+        <div class="player-points-tag ${pointsClass} ${bonusClass} ${fixtureClass}">
+          ${showFixture ? fixtureText : player.points}${
+      !showFixture && player.bonus > 0 ? `<sup>+${player.bonus}</sup>` : ""
     }
         </div>
         ${events ? `<div class="player-events">${events}</div>` : ""}

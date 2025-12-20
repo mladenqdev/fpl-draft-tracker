@@ -562,6 +562,42 @@ export class LeagueDataProcessor {
       console.error('Error fetching live data:', e.message);
     }
 
+    // Get fixtures for current GW to determine if games have started
+    let fixturesByTeam = {};
+    try {
+      const fixtures = await this.client.getFixtures();
+      const gwFixtures = fixtures.filter(f => f.event === currentGw);
+      
+      for (const fixture of gwFixtures) {
+        const homeTeamInfo = teamsMap[fixture.team_h] ?? {};
+        const awayTeamInfo = teamsMap[fixture.team_a] ?? {};
+        const started = fixture.started ?? false;
+        const finished = fixture.finished ?? false;
+        
+        // For home team: opponent is away team
+        fixturesByTeam[fixture.team_h] = {
+          opponent: awayTeamInfo.short_name ?? '???',
+          opponent_name: awayTeamInfo.name ?? 'Unknown',
+          is_home: true,
+          started,
+          finished,
+          kickoff: fixture.kickoff_time
+        };
+        
+        // For away team: opponent is home team
+        fixturesByTeam[fixture.team_a] = {
+          opponent: homeTeamInfo.short_name ?? '???',
+          opponent_name: homeTeamInfo.name ?? 'Unknown',
+          is_home: false,
+          started,
+          finished,
+          kickoff: fixture.kickoff_time
+        };
+      }
+    } catch (e) {
+      console.error('Error fetching fixtures:', e.message);
+    }
+
     // Get team lineup
     const eventData = await this.client.getEntryEvent(entryId, currentGw);
     const picks = eventData.picks ?? [];
@@ -612,6 +648,11 @@ export class LeagueDataProcessor {
 
       const points = (stats.total_points ?? 0) * multiplier;
 
+      // Get fixture info for this player's team
+      const fixtureInfo = fixturesByTeam[playerInfo.team] ?? {};
+      const fixtureStarted = fixtureInfo.started ?? false;
+      const hasPlayed = (stats.minutes ?? 0) > 0;
+      
       const playerData = {
         id: playerId,
         name: playerInfo.web_name ?? `Player ${playerId}`,
@@ -638,7 +679,14 @@ export class LeagueDataProcessor {
         saves: stats.saves ?? 0,
         own_goals: stats.own_goals ?? 0,
         penalties_saved: stats.penalties_saved ?? 0,
-        penalties_missed: stats.penalties_missed ?? 0
+        penalties_missed: stats.penalties_missed ?? 0,
+        // Fixture info
+        fixture_started: fixtureStarted,
+        fixture_finished: fixtureInfo.finished ?? false,
+        opponent: fixtureInfo.opponent ?? null,
+        opponent_name: fixtureInfo.opponent_name ?? null,
+        is_home: fixtureInfo.is_home ?? null,
+        has_played: hasPlayed
       };
 
       if (position <= 11) {
