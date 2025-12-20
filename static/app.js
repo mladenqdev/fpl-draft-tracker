@@ -1354,7 +1354,6 @@ class FPLDraftApp {
 
   renderPlayerCard(player, pointChange) {
     const changeClass = pointChange ? "points-changed" : "";
-    const bonusClass = player.bonus > 0 ? "bonus" : "";
     const provisionalClass = player.bonus_provisional ? "provisional" : "";
 
     // Determine if we should show points or fixture
@@ -1383,10 +1382,10 @@ class FPLDraftApp {
       if (player.own_goals > 0) events += "😬";
     }
 
-    // Bonus display
-    const bonusDisplay =
-      player.bonus > 0
-        ? `<sup class="${provisionalClass}">+${player.bonus}</sup>`
+    // Bonus badge (separate element on right edge)
+    const bonusBadge =
+      player.bonus > 0 && !showFixture
+        ? `<div class="bonus-badge ${provisionalClass}">+${player.bonus}</div>`
         : "";
 
     // Get jersey image path
@@ -1407,12 +1406,11 @@ class FPLDraftApp {
           ${player.is_vice_captain ? '<span class="vice-badge">V</span>' : ""}
         </div>
         <div class="player-name-tag">${this.escapeHtml(player.name)}</div>
-        <div class="player-points-tag ${pointsClass} ${bonusClass} ${fixtureClass}">
-          ${
-            showFixture ? fixtureText : player.display_points ?? player.points
-          }${!showFixture ? bonusDisplay : ""}
+        <div class="player-points-tag ${pointsClass} ${fixtureClass}">
+          ${showFixture ? fixtureText : player.display_points ?? player.points}
         </div>
         ${events ? `<div class="player-events">${events}</div>` : ""}
+        ${bonusBadge}
       </div>
     `;
   }
