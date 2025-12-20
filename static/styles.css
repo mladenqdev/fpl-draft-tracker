@@ -1844,6 +1844,11 @@ body {
   background: linear-gradient(135deg, #fbbf24, #f59e0b);
 }
 
+.player-points-tag sup.provisional {
+  opacity: 0.8;
+  font-style: italic;
+}
+
 .player-points-tag.fixture-display {
   background: rgba(255, 255, 255, 0.15);
   color: rgba(255, 255, 255, 0.9);

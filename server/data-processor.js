@@ -564,11 +564,14 @@ export class LeagueDataProcessor {
 
     // Get fixtures for current GW to determine if games have started
     let fixturesByTeam = {};
+    let fixtureIdByTeam = {};
+    const gwFixtures = [];
     try {
       const fixtures = await this.client.getFixtures();
-      const gwFixtures = fixtures.filter(f => f.event === currentGw);
+      const filtered = fixtures.filter(f => f.event === currentGw);
+      gwFixtures.push(...filtered);
       
-      for (const fixture of gwFixtures) {
+      for (const fixture of filtered) {
         const homeTeamInfo = teamsMap[fixture.team_h] ?? {};
         const awayTeamInfo = teamsMap[fixture.team_a] ?? {};
         const started = fixture.started ?? false;
@@ -583,6 +586,7 @@ export class LeagueDataProcessor {
           finished,
           kickoff: fixture.kickoff_time
         };
+        fixtureIdByTeam[fixture.team_h] = fixture.id;
         
         // For away team: opponent is home team
         fixturesByTeam[fixture.team_a] = {
@@ -593,10 +597,19 @@ export class LeagueDataProcessor {
           finished,
           kickoff: fixture.kickoff_time
         };
+        fixtureIdByTeam[fixture.team_a] = fixture.id;
       }
     } catch (e) {
       console.error('Error fetching fixtures:', e.message);
     }
+
+    // Calculate provisional bonus points for each fixture
+    const provisionalBonusByPlayer = this._calculateProvisionalBonus(
+      livePoints, 
+      playersMap, 
+      fixtureIdByTeam, 
+      gwFixtures
+    );
 
     // Get team lineup
     const eventData = await this.client.getEntryEvent(entryId, currentGw);
@@ -653,6 +666,12 @@ export class LeagueDataProcessor {
       const fixtureStarted = fixtureInfo.started ?? false;
       const hasPlayed = (stats.minutes ?? 0) > 0;
       
+      // Get provisional bonus for this player
+      const confirmedBonus = stats.bonus ?? 0;
+      const provBonus = provisionalBonusByPlayer[playerId] ?? 0;
+      // Use confirmed bonus if available, otherwise use provisional
+      const displayBonus = confirmedBonus > 0 ? confirmedBonus : provBonus;
+      
       const playerData = {
         id: playerId,
         name: playerInfo.web_name ?? `Player ${playerId}`,
@@ -673,7 +692,9 @@ export class LeagueDataProcessor {
         goals: stats.goals_scored ?? 0,
         assists: stats.assists ?? 0,
         clean_sheet: stats.clean_sheets ?? 0,
-        bonus: stats.bonus ?? 0,
+        bonus: displayBonus,
+        bonus_provisional: confirmedBonus === 0 && provBonus > 0,
+        bps: stats.bps ?? 0,
         yellow_cards: stats.yellow_cards ?? 0,
         red_cards: stats.red_cards ?? 0,
         saves: stats.saves ?? 0,
@@ -727,5 +748,73 @@ export class LeagueDataProcessor {
       }
     }
     return `${counts.DEF}-${counts.MID}-${counts.FWD}`;
+  }
+
+  _calculateProvisionalBonus(livePoints, playersMap, fixtureIdByTeam, gwFixtures) {
+    const provisionalBonus = {};
+    
+    // Group all players by their fixture
+    const playersByFixture = {};
+    
+    for (const [playerIdStr, stats] of Object.entries(livePoints)) {
+      const playerId = parseInt(playerIdStr);
+      const playerInfo = playersMap[playerId];
+      if (!playerInfo) continue;
+      
+      const teamId = playerInfo.team;
+      const fixtureId = fixtureIdByTeam[teamId];
+      if (!fixtureId) continue;
+      
+      // Only include players who have played (minutes > 0)
+      const minutes = stats.minutes ?? 0;
+      if (minutes === 0) continue;
+      
+      const bps = stats.bps ?? 0;
+      
+      if (!playersByFixture[fixtureId]) {
+        playersByFixture[fixtureId] = [];
+      }
+      
+      playersByFixture[fixtureId].push({
+        playerId,
+        bps,
+        confirmedBonus: stats.bonus ?? 0
+      });
+    }
+    
+    // Calculate provisional bonus for each fixture
+    for (const [fixtureId, players] of Object.entries(playersByFixture)) {
+      // Check if bonus is already confirmed for this fixture
+      const hasConfirmedBonus = players.some(p => p.confirmedBonus > 0);
+      if (hasConfirmedBonus) continue;
+      
+      // Sort by BPS descending
+      players.sort((a, b) => b.bps - a.bps);
+      
+      // Award bonus points with tie handling
+      let bonusRemaining = 3;
+      let i = 0;
+      
+      while (i < players.length && bonusRemaining > 0) {
+        const currentBps = players[i].bps;
+        
+        // Find all players with the same BPS (ties)
+        const tiedPlayers = [];
+        while (i < players.length && players[i].bps === currentBps) {
+          tiedPlayers.push(players[i]);
+          i++;
+        }
+        
+        // All tied players get the same bonus
+        for (const player of tiedPlayers) {
+          provisionalBonus[player.playerId] = bonusRemaining;
+        }
+        
+        // Reduce bonus by number of tied players
+        bonusRemaining -= tiedPlayers.length;
+      }
+    }
+    
+    return provisionalBonus;
   }
 }

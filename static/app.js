@@ -1355,6 +1355,7 @@ class FPLDraftApp {
   renderPlayerCard(player, pointChange) {
     const changeClass = pointChange ? "points-changed" : "";
     const bonusClass = player.bonus > 0 ? "bonus" : "";
+    const provisionalClass = player.bonus_provisional ? "provisional" : "";
 
     // Determine if we should show points or fixture
     const gameStarted = player.fixture_started || player.has_played;
@@ -1382,6 +1383,12 @@ class FPLDraftApp {
       if (player.own_goals > 0) events += "😬";
     }
 
+    // Bonus display
+    const bonusDisplay =
+      player.bonus > 0
+        ? `<sup class="${provisionalClass}">+${player.bonus}</sup>`
+        : "";
+
     return `
       <div class="player-card ${changeClass}">
         <div class="jersey">
@@ -1392,7 +1399,7 @@ class FPLDraftApp {
         <div class="player-name-tag">${this.escapeHtml(player.name)}</div>
         <div class="player-points-tag ${pointsClass} ${bonusClass} ${fixtureClass}">
           ${showFixture ? fixtureText : player.points}${
-      !showFixture && player.bonus > 0 ? `<sup>+${player.bonus}</sup>` : ""
+      !showFixture ? bonusDisplay : ""
     }
         </div>
         ${events ? `<div class="player-events">${events}</div>` : ""}
