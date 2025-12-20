@@ -659,8 +659,6 @@ export class LeagueDataProcessor {
       const teamInfo = teamsMap[playerInfo.team] ?? {};
       const stats = livePoints[playerId] ?? {};
 
-      const points = (stats.total_points ?? 0) * multiplier;
-
       // Get fixture info for this player's team
       const fixtureInfo = fixturesByTeam[playerInfo.team] ?? {};
       const fixtureStarted = fixtureInfo.started ?? false;
@@ -671,6 +669,15 @@ export class LeagueDataProcessor {
       const provBonus = provisionalBonusByPlayer[playerId] ?? 0;
       // Use confirmed bonus if available, otherwise use provisional
       const displayBonus = confirmedBonus > 0 ? confirmedBonus : provBonus;
+      const isProvisionalBonus = confirmedBonus === 0 && provBonus > 0;
+      
+      // Calculate points
+      // API's total_points includes confirmed bonus but NOT provisional bonus
+      const apiPoints = (stats.total_points ?? 0) * multiplier;
+      // Total points including provisional bonus (for grand total)
+      const points = isProvisionalBonus ? apiPoints + (provBonus * multiplier) : apiPoints;
+      // Display points = points WITHOUT bonus (so we can show bonus separately as superscript)
+      const displayPoints = isProvisionalBonus ? apiPoints : (apiPoints - (confirmedBonus * multiplier));
       
       const playerData = {
         id: playerId,
@@ -684,6 +691,7 @@ export class LeagueDataProcessor {
         element_type: playerInfo.element_type ?? 0,
         slot: position,
         points,
+        display_points: displayPoints,
         raw_points: stats.total_points ?? 0,
         multiplier,
         is_captain: isCaptain,
@@ -693,7 +701,7 @@ export class LeagueDataProcessor {
         assists: stats.assists ?? 0,
         clean_sheet: stats.clean_sheets ?? 0,
         bonus: displayBonus,
-        bonus_provisional: confirmedBonus === 0 && provBonus > 0,
+        bonus_provisional: isProvisionalBonus,
         bps: stats.bps ?? 0,
         yellow_cards: stats.yellow_cards ?? 0,
         red_cards: stats.red_cards ?? 0,

@@ -1389,35 +1389,54 @@ class FPLDraftApp {
         ? `<sup class="${provisionalClass}">+${player.bonus}</sup>`
         : "";
 
+    // Get jersey image path
+    const jerseyPath = this.getJerseyPath(player.team_id, player.position);
+    const jerseyHtml = jerseyPath
+      ? `<img src="${jerseyPath}" alt="${
+          player.team
+        }" class="jersey-img" onerror="this.style.display='none';this.nextElementSibling.style.display='block';" /><div class="jersey-fallback" style="display:none;">${this.renderFallbackJersey(
+          player.team_color
+        )}</div>`
+      : this.renderFallbackJersey(player.team_color);
+
     return `
       <div class="player-card ${changeClass}">
         <div class="jersey">
-          ${this.renderJersey(player.team_color)}
+          ${jerseyHtml}
           ${player.is_captain ? '<span class="captain-badge">C</span>' : ""}
           ${player.is_vice_captain ? '<span class="vice-badge">V</span>' : ""}
         </div>
         <div class="player-name-tag">${this.escapeHtml(player.name)}</div>
         <div class="player-points-tag ${pointsClass} ${bonusClass} ${fixtureClass}">
-          ${showFixture ? fixtureText : player.points}${
-      !showFixture ? bonusDisplay : ""
-    }
+          ${
+            showFixture ? fixtureText : player.display_points ?? player.points
+          }${!showFixture ? bonusDisplay : ""}
         </div>
         ${events ? `<div class="player-events">${events}</div>` : ""}
       </div>
     `;
   }
 
-  renderJersey(color) {
+  getJerseyPath(teamId, position) {
+    if (!teamId || teamId < 1 || teamId > 20) {
+      return null; // Will use fallback
+    }
+    const isGk = position === "GK";
+    // Leeds (11) is PNG, others are webp
+    const ext = teamId === 11 && !isGk ? "png" : "webp";
+    const suffix = isGk ? "-gk" : "";
+    return `/static/jerseys/${teamId}${suffix}.${ext}`;
+  }
+
+  renderFallbackJersey(color) {
     return `
       <svg viewBox="0 0 50 50" xmlns="http://www.w3.org/2000/svg">
         <path d="M10 15 L10 45 L40 45 L40 15 L35 10 L30 12 L25 10 L20 12 L15 10 Z" 
-              fill="${color}" stroke="#333" stroke-width="1"/>
+              fill="${color || "#666"}" stroke="#333" stroke-width="1"/>
         <path d="M10 15 L5 20 L5 30 L10 28 Z" 
-              fill="${color}" stroke="#333" stroke-width="1"/>
+              fill="${color || "#666"}" stroke="#333" stroke-width="1"/>
         <path d="M40 15 L45 20 L45 30 L40 28 Z" 
-              fill="${color}" stroke="#333" stroke-width="1"/>
-        <path d="M20 12 L25 10 L30 12" 
-              fill="none" stroke="#fff" stroke-width="2"/>
+              fill="${color || "#666"}" stroke="#333" stroke-width="1"/>
       </svg>
     `;
   }

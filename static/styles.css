@@ -1779,7 +1779,19 @@ body {
   position: relative;
 }
 
-.jersey svg {
+.jersey svg,
+.jersey-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.jersey-fallback {
+  width: 100%;
+  height: 100%;
+}
+
+.jersey-fallback svg {
   width: 100%;
   height: 100%;
 }
