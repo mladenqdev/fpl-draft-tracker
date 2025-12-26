@@ -593,8 +593,20 @@ body {
   color: #00ff88;
 }
 
+.game-row.finished .score {
+  background: rgba(255, 255, 255, 0.15);
+}
+
+.game-row.finished .score .score-num {
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.game-row.finished .score .score-sep {
+  background: rgba(255, 255, 255, 0.2);
+}
+
 .game-row.finished {
-  opacity: 0.6;
+  opacity: 1;
 }
 
 .game-row.finished:hover {

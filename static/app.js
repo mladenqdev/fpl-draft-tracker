@@ -457,7 +457,8 @@ class FPLDraftApp {
         <div class="games-list">
           ${day.fixtures
             .map((f) => {
-              const isLive = f.started && !f.finished;
+              const isFinished = f.finished_provisional || f.finished;
+              const isLive = f.started && !isFinished;
               const hasScore = f.home_score !== null && f.away_score !== null;
               // If game has started but scores are still null, show 0-0
               const homeScore = hasScore ? f.home_score : f.started ? 0 : null;
@@ -473,10 +474,10 @@ class FPLDraftApp {
                     f.kickoff_time
                   )}</span>`;
 
-              const clickable = f.started || f.finished;
+              const clickable = f.started || isFinished;
               return `
               <div class="game-wrapper">
-                <div class="game-row ${f.finished ? "finished" : ""} ${
+                <div class="game-row ${isFinished ? "finished" : ""} ${
                 isLive ? "live" : ""
               } ${clickable ? "clickable" : ""}" 
                   ${clickable ? `data-fixture-id="${f.id}"` : ""}>
