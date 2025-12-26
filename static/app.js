@@ -4,7 +4,8 @@ class FPLDraftApp {
   constructor() {
     this.leagueId = null;
     this.currentTab = "standings";
-    this.currentSubTab = "playerep";
+    this.currentStandingsSubTab = "season";
+    this.currentStatsSubTab = "playerep";
     this.standingsData = null;
     this.monthlyData = null;
     this.benchData = null;
@@ -17,6 +18,10 @@ class FPLDraftApp {
     this.predictionsDataLoaded = false;
     this.playerEpData = null;
     this.playerEpDataLoaded = false;
+
+    // Games tab state
+    this.gamesData = null;
+    this.selectedGw = null;
 
     // Live tab state
     this.liveData = null;
@@ -47,6 +52,10 @@ class FPLDraftApp {
     this.errorToast = document.getElementById("errorToast");
     this.errorMessage = document.getElementById("errorMessage");
     this.deadlinesContainer = document.getElementById("deadlinesContainer");
+    this.gamesContainer = document.getElementById("gamesContainer");
+    this.gamesGw = document.getElementById("gamesGw");
+    this.prevGwBtn = document.getElementById("prevGw");
+    this.nextGwBtn = document.getElementById("nextGw");
 
     // Event listeners
     this.loadBtn.addEventListener("click", () => this.loadLeague());
@@ -59,17 +68,26 @@ class FPLDraftApp {
       tab.addEventListener("click", () => this.switchTab(tab.dataset.tab));
     });
 
-    // Sub-tab switching
+    // Sub-tab switching (standings and stats)
     document.querySelectorAll(".sub-tab").forEach((tab) => {
-      tab.addEventListener("click", () =>
-        this.switchSubTab(tab.dataset.subtab)
-      );
+      tab.addEventListener("click", () => {
+        const isStandingsSubTab = tab.closest(".standings-sub-tabs") !== null;
+        if (isStandingsSubTab) {
+          this.switchStandingsSubTab(tab.dataset.subtab);
+        } else {
+          this.switchStatsSubTab(tab.dataset.subtab);
+        }
+      });
     });
 
     // Player search
     this.playerSearch.addEventListener("input", (e) => {
       this.handlePlayerSearch(e.target.value);
     });
+
+    // Games GW navigation
+    this.prevGwBtn.addEventListener("click", () => this.changeGw(-1));
+    this.nextGwBtn.addEventListener("click", () => this.changeGw(1));
 
     // Live info tooltip
     this.setupLiveInfoTooltip();
@@ -100,7 +118,7 @@ class FPLDraftApp {
     const subTab = parts[1];
 
     // Valid main tabs
-    const validTabs = ["standings", "monthly", "stats", "live"];
+    const validTabs = ["standings", "games", "stats", "live"];
     if (validTabs.includes(mainTab)) {
       // Just update visual state, don't trigger data loading
       if (visualOnly) {
@@ -112,39 +130,69 @@ class FPLDraftApp {
           content.classList.toggle("active", content.id === `${mainTab}-tab`);
         });
 
+        // Handle standings sub-tabs
+        if (mainTab === "standings" && subTab) {
+          const validStandingsSubTabs = ["season", "monthly"];
+          if (validStandingsSubTabs.includes(subTab)) {
+            this.currentStandingsSubTab = subTab;
+            document
+              .querySelectorAll(".standings-sub-tabs .sub-tab")
+              .forEach((tab) => {
+                tab.classList.toggle("active", tab.dataset.subtab === subTab);
+              });
+            document
+              .querySelectorAll("#standings-tab .subtab-content")
+              .forEach((content) => {
+                content.classList.toggle(
+                  "active",
+                  content.id === `${subTab}-subtab`
+                );
+              });
+          }
+        }
+
+        // Handle stats sub-tabs
         if (mainTab === "stats" && subTab) {
-          const validSubTabs = [
+          const validStatsSubTabs = [
             "playerep",
             "teamep",
             "inform",
             "fixtures",
             "bench",
           ];
-          if (validSubTabs.includes(subTab)) {
-            this.currentSubTab = subTab;
-            document.querySelectorAll(".sub-tab").forEach((tab) => {
+          if (validStatsSubTabs.includes(subTab)) {
+            this.currentStatsSubTab = subTab;
+            document.querySelectorAll("#stats-tab .sub-tab").forEach((tab) => {
               tab.classList.toggle("active", tab.dataset.subtab === subTab);
             });
-            document.querySelectorAll(".subtab-content").forEach((content) => {
-              content.classList.toggle(
-                "active",
-                content.id === `${subTab}-subtab`
-              );
-            });
+            document
+              .querySelectorAll("#stats-tab .subtab-content")
+              .forEach((content) => {
+                content.classList.toggle(
+                  "active",
+                  content.id === `${subTab}-subtab`
+                );
+              });
           }
         }
       } else {
         this.switchTab(mainTab, false);
+        if (mainTab === "standings" && subTab) {
+          const validStandingsSubTabs = ["season", "monthly"];
+          if (validStandingsSubTabs.includes(subTab)) {
+            this.switchStandingsSubTab(subTab, false);
+          }
+        }
         if (mainTab === "stats" && subTab) {
-          const validSubTabs = [
+          const validStatsSubTabs = [
             "playerep",
             "teamep",
             "inform",
             "fixtures",
             "bench",
           ];
-          if (validSubTabs.includes(subTab)) {
-            this.switchSubTab(subTab, false);
+          if (validStatsSubTabs.includes(subTab)) {
+            this.switchStatsSubTab(subTab, false);
           }
         }
       }
@@ -153,8 +201,10 @@ class FPLDraftApp {
 
   updateUrl() {
     let hash = this.currentTab;
-    if (this.currentTab === "stats") {
-      hash += "/" + this.currentSubTab;
+    if (this.currentTab === "standings") {
+      hash += "/" + this.currentStandingsSubTab;
+    } else if (this.currentTab === "stats") {
+      hash += "/" + this.currentStatsSubTab;
     }
     history.pushState(null, "", "#" + hash);
   }
@@ -199,14 +249,12 @@ class FPLDraftApp {
 
     try {
       // Load all data in parallel
-      const [infoRes, standingsRes, monthlyRes, gwRes, deadlinesRes] =
-        await Promise.all([
-          fetch(`/api/league/${leagueId}/info`),
-          fetch(`/api/league/${leagueId}/standings`),
-          fetch(`/api/league/${leagueId}/monthly`),
-          fetch("/api/gameweek/current"),
-          fetch("/api/deadlines"),
-        ]);
+      const [infoRes, standingsRes, monthlyRes, gwRes] = await Promise.all([
+        fetch(`/api/league/${leagueId}/info`),
+        fetch(`/api/league/${leagueId}/standings`),
+        fetch(`/api/league/${leagueId}/monthly`),
+        fetch("/api/gameweek/current"),
+      ]);
 
       // Check for errors
       if (!infoRes.ok || !standingsRes.ok) {
@@ -215,12 +263,11 @@ class FPLDraftApp {
         );
       }
 
-      const [info, standings, monthly, gwData, deadlines] = await Promise.all([
+      const [info, standings, monthly, gwData] = await Promise.all([
         infoRes.json(),
         standingsRes.json(),
         monthlyRes.json(),
         gwRes.json(),
-        deadlinesRes.ok ? deadlinesRes.json() : null,
       ]);
 
       // Update UI
@@ -230,10 +277,8 @@ class FPLDraftApp {
 
       this.standingsData = standings;
       this.monthlyData = monthly;
-      this.deadlinesData = deadlines;
 
       this.renderStandings();
-      this.renderDeadlines();
       this.renderMonthly();
 
       // Load data for current tab if needed (for URL restoration)
@@ -247,20 +292,23 @@ class FPLDraftApp {
 
   loadCurrentTabData() {
     // Trigger data loading based on current tab/subtab
+    if (this.currentTab === "games") {
+      this.loadGamesData();
+    }
     if (this.currentTab === "stats") {
-      if (this.currentSubTab === "playerep" && !this.playerEpDataLoaded) {
+      if (this.currentStatsSubTab === "playerep" && !this.playerEpDataLoaded) {
         this.loadPlayerEpData();
       }
-      if (this.currentSubTab === "teamep" && !this.predictionsDataLoaded) {
+      if (this.currentStatsSubTab === "teamep" && !this.predictionsDataLoaded) {
         this.loadTeamPredictionsData();
       }
-      if (this.currentSubTab === "inform" && !this.inFormDataLoaded) {
+      if (this.currentStatsSubTab === "inform" && !this.inFormDataLoaded) {
         this.loadInFormData();
       }
-      if (this.currentSubTab === "fixtures" && !this.fixturesDataLoaded) {
+      if (this.currentStatsSubTab === "fixtures" && !this.fixturesDataLoaded) {
         this.loadFixturesData();
       }
-      if (this.currentSubTab === "bench" && !this.benchDataLoaded) {
+      if (this.currentStatsSubTab === "bench" && !this.benchDataLoaded) {
         this.loadBenchData();
       }
     }
@@ -333,20 +381,140 @@ class FPLDraftApp {
       .join("");
   }
 
+  async loadGamesData(gw = null) {
+    this.gamesContainer.innerHTML = `
+      <div class="loading-stats">
+        <div class="spinner-small"></div>
+        <p>Loading fixtures...</p>
+      </div>
+    `;
+
+    try {
+      const url = gw ? `/api/games/${gw}` : "/api/games";
+      const response = await fetch(url);
+      if (!response.ok) throw new Error("Failed to load games");
+
+      this.gamesData = await response.json();
+      this.selectedGw = this.gamesData.selected_gw;
+
+      this.renderGames();
+      this.renderDeadlines();
+    } catch (error) {
+      this.gamesContainer.innerHTML = `
+        <p class="empty-state error-state">Failed to load fixtures: ${error.message}</p>
+      `;
+    }
+  }
+
+  changeGw(delta) {
+    const newGw = this.selectedGw + delta;
+    if (newGw >= 1 && newGw <= 38) {
+      this.loadGamesData(newGw);
+    }
+  }
+
+  renderGames() {
+    if (!this.gamesData || !this.gamesData.schedule) {
+      this.gamesContainer.innerHTML =
+        '<p class="empty-state">No fixtures available</p>';
+      return;
+    }
+
+    this.gamesGw.textContent = this.selectedGw;
+
+    // Update nav buttons
+    this.prevGwBtn.disabled = this.selectedGw <= 1;
+    this.nextGwBtn.disabled = this.selectedGw >= 38;
+
+    const formatTime = (isoString) => {
+      if (!isoString) return "TBD";
+      const date = new Date(isoString);
+      return date.toLocaleTimeString("en-US", {
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      });
+    };
+
+    const formatDate = (dateStr) => {
+      if (dateStr === "TBD") return "Date TBD";
+      const date = new Date(dateStr + "T12:00:00");
+      return date.toLocaleDateString("en-US", {
+        weekday: "long",
+        day: "numeric",
+        month: "long",
+        year: "numeric",
+      });
+    };
+
+    const getBadge = (teamId) => `/static/badges/${teamId}.svg`;
+
+    const html = this.gamesData.schedule
+      .map(
+        (day) => `
+      <div class="games-day">
+        <div class="games-date-header">${formatDate(day.date)}</div>
+        <div class="games-list">
+          ${day.fixtures
+            .map((f) => {
+              const isLive = f.started && !f.finished;
+              const hasScore = f.home_score !== null && f.away_score !== null;
+              const scoreOrTime = hasScore
+                ? `<span class="score ${isLive ? "live" : ""}">${
+                    f.home_score
+                  } - ${f.away_score}</span>`
+                : `<span class="kickoff-time">${formatTime(
+                    f.kickoff_time
+                  )}</span>`;
+
+              return `
+              <div class="game-row ${f.finished ? "finished" : ""} ${
+                isLive ? "live" : ""
+              }">
+                <div class="team home">
+                  <span class="team-name">${f.home_team_short}</span>
+                  <img class="team-badge" src="${getBadge(
+                    f.home_team_id
+                  )}" alt="${
+                f.home_team_short
+              }" onerror="this.style.display='none'">
+                </div>
+                <div class="game-center">${scoreOrTime}</div>
+                <div class="team away">
+                  <img class="team-badge" src="${getBadge(
+                    f.away_team_id
+                  )}" alt="${
+                f.away_team_short
+              }" onerror="this.style.display='none'">
+                  <span class="team-name">${f.away_team_short}</span>
+                </div>
+              </div>
+            `;
+            })
+            .join("")}
+        </div>
+      </div>
+    `
+      )
+      .join("");
+
+    this.gamesContainer.innerHTML = html;
+  }
+
   renderDeadlines() {
-    if (!this.deadlinesData) {
+    if (!this.gamesData || !this.gamesData.deadlines) {
       this.deadlinesContainer.classList.add("hidden");
       return;
     }
 
-    const { next_gw, next_deadline, next_waivers } = this.deadlinesData;
+    const { gw_deadline, waivers_deadline, next_gw } = this.gamesData.deadlines;
 
     const formatDeadline = (isoString) => {
-      if (!isoString) return "TBD";
+      if (!isoString)
+        return { text: "TBD", status: "passed", remaining: "TBD" };
       const date = new Date(isoString);
       const now = new Date();
 
-      // Format date
       const options = {
         weekday: "short",
         month: "short",
@@ -356,7 +524,6 @@ class FPLDraftApp {
       };
       const formatted = date.toLocaleDateString("en-US", options);
 
-      // Calculate time remaining
       const diff = date - now;
       if (diff < 0)
         return { text: formatted, status: "passed", remaining: "Passed" };
@@ -376,12 +543,12 @@ class FPLDraftApp {
         remaining = `${mins}m`;
       }
 
-      const status = diff < 1000 * 60 * 60 * 2 ? "urgent" : "upcoming"; // urgent if < 2 hours
+      const status = diff < 1000 * 60 * 60 * 2 ? "urgent" : "upcoming";
       return { text: formatted, status, remaining };
     };
 
-    const gwDeadline = formatDeadline(next_deadline);
-    const waiversDeadline = formatDeadline(next_waivers);
+    const gwDeadline = formatDeadline(gw_deadline);
+    const waiversDeadline = formatDeadline(waivers_deadline);
 
     this.deadlinesContainer.innerHTML = `
       <div class="deadlines-row">
@@ -608,6 +775,11 @@ class FPLDraftApp {
       this.updateUrl();
     }
 
+    // Load games data when games tab is selected
+    if (tabName === "games") {
+      this.loadGamesData();
+    }
+
     // Lazy load player EP data when stats tab is selected
     if (tabName === "stats" && !this.playerEpDataLoaded) {
       this.loadPlayerEpData();
@@ -619,18 +791,47 @@ class FPLDraftApp {
     }
   }
 
-  switchSubTab(subTabName, updateUrl = true) {
-    this.currentSubTab = subTabName;
+  switchStandingsSubTab(subTabName, updateUrl = true) {
+    this.currentStandingsSubTab = subTabName;
 
-    // Update sub-tab buttons
-    document.querySelectorAll(".sub-tab").forEach((tab) => {
+    // Update sub-tab buttons (only within standings)
+    document.querySelectorAll(".standings-sub-tabs .sub-tab").forEach((tab) => {
       tab.classList.toggle("active", tab.dataset.subtab === subTabName);
     });
 
-    // Update sub-tab content
-    document.querySelectorAll(".subtab-content").forEach((content) => {
-      content.classList.toggle("active", content.id === `${subTabName}-subtab`);
+    // Update sub-tab content (only within standings)
+    document
+      .querySelectorAll("#standings-tab .subtab-content")
+      .forEach((content) => {
+        content.classList.toggle(
+          "active",
+          content.id === `${subTabName}-subtab`
+        );
+      });
+
+    // Update URL
+    if (updateUrl) {
+      this.updateUrl();
+    }
+  }
+
+  switchStatsSubTab(subTabName, updateUrl = true) {
+    this.currentStatsSubTab = subTabName;
+
+    // Update sub-tab buttons (only within stats)
+    document.querySelectorAll("#stats-tab .sub-tab").forEach((tab) => {
+      tab.classList.toggle("active", tab.dataset.subtab === subTabName);
     });
+
+    // Update sub-tab content (only within stats)
+    document
+      .querySelectorAll("#stats-tab .subtab-content")
+      .forEach((content) => {
+        content.classList.toggle(
+          "active",
+          content.id === `${subTabName}-subtab`
+        );
+      });
 
     // Update URL
     if (updateUrl) {

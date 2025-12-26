@@ -85,6 +85,17 @@ app.get('/api/deadlines', async (req, res) => {
   }
 });
 
+app.get('/api/games/:gameweek?', async (req, res) => {
+  try {
+    const gw = req.params.gameweek ? parseInt(req.params.gameweek) : null;
+    const schedule = await processor.getGamesSchedule(gw);
+    res.json(schedule);
+  } catch (e) {
+    console.error('Error getting games schedule:', e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
 app.get('/api/league/:leagueId/bench', async (req, res) => {
   try {
     const benchData = await processor.getBenchPoints(req.params.leagueId);

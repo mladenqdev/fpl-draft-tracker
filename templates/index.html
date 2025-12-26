@@ -58,7 +58,7 @@
       <!-- Navigation Tabs -->
       <nav class="tabs">
         <button class="tab active" data-tab="standings">Standings</button>
-        <button class="tab" data-tab="monthly">Monthly</button>
+        <button class="tab" data-tab="games">Games</button>
         <button class="tab" data-tab="stats">Stats</button>
         <button class="tab" data-tab="live">Live</button>
       </nav>
@@ -67,48 +67,73 @@
       <main class="content">
         <!-- Standings Tab -->
         <section id="standings-tab" class="tab-content active">
-          <div class="card">
-            <div class="card-header">
-              <h3>League Standings</h3>
+          <!-- Sub-tabs for standings -->
+          <nav class="sub-tabs standings-sub-tabs">
+            <button class="sub-tab active" data-subtab="season">Season</button>
+            <button class="sub-tab" data-subtab="monthly">Monthly</button>
+          </nav>
+
+          <!-- Season Sub-tab -->
+          <div id="season-subtab" class="subtab-content active">
+            <div class="card">
+              <div class="card-header">
+                <h3>Season Standings</h3>
+              </div>
+              <div class="table-container">
+                <table class="standings-table">
+                  <thead>
+                    <tr>
+                      <th class="col-rank">Rank</th>
+                      <th class="col-team">Team</th>
+                      <th class="col-manager">Manager</th>
+                      <th class="col-gw">GW</th>
+                      <th class="col-total">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody id="standingsBody">
+                    <tr class="loading-row">
+                      <td colspan="5">Enter a league ID to load standings</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
             </div>
-            <div class="table-container">
-              <table class="standings-table">
-                <thead>
-                  <tr>
-                    <th class="col-rank">Rank</th>
-                    <th class="col-team">Team</th>
-                    <th class="col-manager">Manager</th>
-                    <th class="col-gw">GW</th>
-                    <th class="col-total">Total</th>
-                  </tr>
-                </thead>
-                <tbody id="standingsBody">
-                  <tr class="loading-row">
-                    <td colspan="5">Enter a league ID to load standings</td>
-                  </tr>
-                </tbody>
-              </table>
+          </div>
+
+          <!-- Monthly Sub-tab -->
+          <div id="monthly-subtab" class="subtab-content">
+            <div id="monthlyContainer">
+              <p class="empty-state">
+                Enter a league ID to load monthly statistics
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <!-- Games Tab -->
+        <section id="games-tab" class="tab-content">
+          <div class="card games-card">
+            <div class="games-header">
+              <button class="gw-nav-btn" id="prevGw">‹</button>
+              <div class="gw-title">
+                <h3>Gameweek <span id="gamesGw">-</span></h3>
+              </div>
+              <button class="gw-nav-btn" id="nextGw">›</button>
             </div>
             <div
               id="deadlinesContainer"
               class="deadlines-container hidden"
             ></div>
-          </div>
-        </section>
-
-        <!-- Monthly Stats Tab -->
-        <section id="monthly-tab" class="tab-content">
-          <div id="monthlyContainer">
-            <p class="empty-state">
-              Enter a league ID to load monthly statistics
-            </p>
+            <div id="gamesContainer">
+              <p class="empty-state">Loading fixtures...</p>
+            </div>
           </div>
         </section>
 
         <!-- Stats Tab -->
         <section id="stats-tab" class="tab-content">
           <!-- Sub-tabs for different stats -->
-          <nav class="sub-tabs">
+          <nav class="sub-tabs stats-sub-tabs">
             <button class="sub-tab active" data-subtab="playerep">
               Player EP
             </button>

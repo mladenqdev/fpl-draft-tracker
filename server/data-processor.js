@@ -825,4 +825,74 @@ export class LeagueDataProcessor {
     
     return provisionalBonus;
   }
+
+  async getGamesSchedule(gameweek = null) {
+    const currentGw = await this.client.getCurrentGameweek();
+    const targetGw = gameweek || currentGw;
+    const teamsMap = await this.client.getTeamsMap();
+    const fixtures = await this.client.getFixtures();
+    const deadlines = await this.client.getDeadlines();
+
+    // Filter fixtures for the target gameweek
+    const gwFixtures = fixtures.filter(f => f.event === targetGw);
+
+    // Group fixtures by date
+    const fixturesByDate = {};
+    
+    for (const fixture of gwFixtures) {
+      const kickoff = fixture.kickoff_time ? new Date(fixture.kickoff_time) : null;
+      const dateKey = kickoff ? kickoff.toISOString().split('T')[0] : 'TBD';
+      
+      if (!fixturesByDate[dateKey]) {
+        fixturesByDate[dateKey] = [];
+      }
+
+      const homeTeam = teamsMap[fixture.team_h] || {};
+      const awayTeam = teamsMap[fixture.team_a] || {};
+
+      fixturesByDate[dateKey].push({
+        id: fixture.id,
+        kickoff_time: fixture.kickoff_time,
+        home_team_id: fixture.team_h,
+        home_team: homeTeam.name || `Team ${fixture.team_h}`,
+        home_team_short: homeTeam.short_name || 'UNK',
+        away_team_id: fixture.team_a,
+        away_team: awayTeam.name || `Team ${fixture.team_a}`,
+        away_team_short: awayTeam.short_name || 'UNK',
+        home_score: fixture.team_h_score,
+        away_score: fixture.team_a_score,
+        started: fixture.started || false,
+        finished: fixture.finished || false,
+        finished_provisional: fixture.finished_provisional || false
+      });
+    }
+
+    // Sort fixtures within each date by kickoff time
+    for (const date in fixturesByDate) {
+      fixturesByDate[date].sort((a, b) => {
+        if (!a.kickoff_time) return 1;
+        if (!b.kickoff_time) return -1;
+        return new Date(a.kickoff_time) - new Date(b.kickoff_time);
+      });
+    }
+
+    // Convert to array sorted by date
+    const sortedDates = Object.keys(fixturesByDate).sort();
+    const schedule = sortedDates.map(date => ({
+      date,
+      fixtures: fixturesByDate[date]
+    }));
+
+    return {
+      current_gw: currentGw,
+      selected_gw: targetGw,
+      total_gws: 38,
+      schedule,
+      deadlines: {
+        gw_deadline: deadlines.next_deadline,
+        waivers_deadline: deadlines.next_waivers,
+        next_gw: deadlines.next_gw
+      }
+    };
+  }
 }
