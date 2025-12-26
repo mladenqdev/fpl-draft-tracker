@@ -531,9 +531,9 @@ class FPLDraftApp {
       return;
     }
 
-    // Show loading
+    // Show loading spinner
     statsContainer.innerHTML =
-      '<div class="game-stats-loading">Loading stats...</div>';
+      '<div class="game-stats-loading"><div class="spinner"></div></div>';
     statsContainer.classList.add("expanded");
 
     try {
