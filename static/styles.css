@@ -562,21 +562,36 @@ body {
 }
 
 .game-row .score {
-  background: rgba(55, 0, 60, 0.5);
-  padding: 8px 16px;
-  border-radius: 8px;
-  font-size: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #37003c;
+  border-radius: 4px;
+  font-family: "JetBrains Mono", monospace;
+}
+
+.game-row .score .score-num {
+  width: 36px;
+  padding: 8px 0;
+  font-size: 18px;
   font-weight: 700;
   color: #fff;
-  font-family: "JetBrains Mono", monospace;
-  letter-spacing: 2px;
+  text-align: center;
+}
+
+.game-row .score .score-sep {
+  width: 1px;
+  height: 20px;
+  background: rgba(255, 255, 255, 0.4);
+  flex-shrink: 0;
 }
 
 .game-row .score.live {
-  background: linear-gradient(135deg, var(--accent-primary), #00d775);
-  color: #000;
-  animation: pulse 2s infinite;
-  box-shadow: 0 0 20px rgba(59, 242, 183, 0.3);
+  box-shadow: 0 0 15px rgba(0, 255, 136, 0.4);
+}
+
+.game-row .score.live .score-num {
+  color: #00ff88;
 }
 
 .game-row.finished {

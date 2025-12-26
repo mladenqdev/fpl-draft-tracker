@@ -459,10 +459,16 @@ class FPLDraftApp {
             .map((f) => {
               const isLive = f.started && !f.finished;
               const hasScore = f.home_score !== null && f.away_score !== null;
-              const scoreOrTime = hasScore
-                ? `<span class="score ${isLive ? "live" : ""}">${
-                    f.home_score
-                  } - ${f.away_score}</span>`
+              // If game has started but scores are still null, show 0-0
+              const homeScore = hasScore ? f.home_score : f.started ? 0 : null;
+              const awayScore = hasScore ? f.away_score : f.started ? 0 : null;
+              const showScore = hasScore || f.started;
+              const scoreOrTime = showScore
+                ? `<span class="score ${isLive ? "live" : ""}">
+                    <span class="score-num">${homeScore}</span>
+                    <span class="score-sep"></span>
+                    <span class="score-num">${awayScore}</span>
+                  </span>`
                 : `<span class="kickoff-time">${formatTime(
                     f.kickoff_time
                   )}</span>`;
