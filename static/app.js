@@ -595,7 +595,7 @@ class FPLDraftApp {
       stats.defensive_contribution,
       "Defensive Contribution",
       true,
-      5
+      8
     );
 
     html += "</div>";
