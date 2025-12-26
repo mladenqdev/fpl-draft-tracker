@@ -46,6 +46,7 @@ class FPLDraftApp {
     this.loadingOverlay = document.getElementById("loadingOverlay");
     this.errorToast = document.getElementById("errorToast");
     this.errorMessage = document.getElementById("errorMessage");
+    this.deadlinesContainer = document.getElementById("deadlinesContainer");
 
     // Event listeners
     this.loadBtn.addEventListener("click", () => this.loadLeague());
@@ -198,12 +199,14 @@ class FPLDraftApp {
 
     try {
       // Load all data in parallel
-      const [infoRes, standingsRes, monthlyRes, gwRes] = await Promise.all([
-        fetch(`/api/league/${leagueId}/info`),
-        fetch(`/api/league/${leagueId}/standings`),
-        fetch(`/api/league/${leagueId}/monthly`),
-        fetch("/api/gameweek/current"),
-      ]);
+      const [infoRes, standingsRes, monthlyRes, gwRes, deadlinesRes] =
+        await Promise.all([
+          fetch(`/api/league/${leagueId}/info`),
+          fetch(`/api/league/${leagueId}/standings`),
+          fetch(`/api/league/${leagueId}/monthly`),
+          fetch("/api/gameweek/current"),
+          fetch("/api/deadlines"),
+        ]);
 
       // Check for errors
       if (!infoRes.ok || !standingsRes.ok) {
@@ -212,11 +215,12 @@ class FPLDraftApp {
         );
       }
 
-      const [info, standings, monthly, gwData] = await Promise.all([
+      const [info, standings, monthly, gwData, deadlines] = await Promise.all([
         infoRes.json(),
         standingsRes.json(),
         monthlyRes.json(),
         gwRes.json(),
+        deadlinesRes.ok ? deadlinesRes.json() : null,
       ]);
 
       // Update UI
@@ -226,8 +230,10 @@ class FPLDraftApp {
 
       this.standingsData = standings;
       this.monthlyData = monthly;
+      this.deadlinesData = deadlines;
 
       this.renderStandings();
+      this.renderDeadlines();
       this.renderMonthly();
 
       // Load data for current tab if needed (for URL restoration)
@@ -325,6 +331,73 @@ class FPLDraftApp {
             `;
       })
       .join("");
+  }
+
+  renderDeadlines() {
+    if (!this.deadlinesData) {
+      this.deadlinesContainer.classList.add("hidden");
+      return;
+    }
+
+    const { next_gw, next_deadline, next_waivers } = this.deadlinesData;
+
+    const formatDeadline = (isoString) => {
+      if (!isoString) return "TBD";
+      const date = new Date(isoString);
+      const now = new Date();
+
+      // Format date
+      const options = {
+        weekday: "short",
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      };
+      const formatted = date.toLocaleDateString("en-US", options);
+
+      // Calculate time remaining
+      const diff = date - now;
+      if (diff < 0)
+        return { text: formatted, status: "passed", remaining: "Passed" };
+
+      const days = Math.floor(diff / (1000 * 60 * 60 * 24));
+      const hours = Math.floor(
+        (diff % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60)
+      );
+      const mins = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
+
+      let remaining;
+      if (days > 0) {
+        remaining = `${days}d ${hours}h`;
+      } else if (hours > 0) {
+        remaining = `${hours}h ${mins}m`;
+      } else {
+        remaining = `${mins}m`;
+      }
+
+      const status = diff < 1000 * 60 * 60 * 2 ? "urgent" : "upcoming"; // urgent if < 2 hours
+      return { text: formatted, status, remaining };
+    };
+
+    const gwDeadline = formatDeadline(next_deadline);
+    const waiversDeadline = formatDeadline(next_waivers);
+
+    this.deadlinesContainer.innerHTML = `
+      <div class="deadlines-row">
+        <div class="deadline-item">
+          <span class="deadline-label">GW${next_gw} Deadline</span>
+          <span class="deadline-time ${gwDeadline.status}">${gwDeadline.text}</span>
+          <span class="deadline-remaining ${gwDeadline.status}">${gwDeadline.remaining}</span>
+        </div>
+        <div class="deadline-item">
+          <span class="deadline-label">Waivers</span>
+          <span class="deadline-time ${waiversDeadline.status}">${waiversDeadline.text}</span>
+          <span class="deadline-remaining ${waiversDeadline.status}">${waiversDeadline.remaining}</span>
+        </div>
+      </div>
+    `;
+    this.deadlinesContainer.classList.remove("hidden");
   }
 
   renderMonthly() {

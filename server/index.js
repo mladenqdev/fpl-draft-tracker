@@ -75,6 +75,16 @@ app.get('/api/gameweek/current', async (req, res) => {
   }
 });
 
+app.get('/api/deadlines', async (req, res) => {
+  try {
+    const deadlines = await client.getDeadlines();
+    res.json(deadlines);
+  } catch (e) {
+    console.error('Error getting deadlines:', e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
 app.get('/api/league/:leagueId/bench', async (req, res) => {
   try {
     const benchData = await processor.getBenchPoints(req.params.leagueId);

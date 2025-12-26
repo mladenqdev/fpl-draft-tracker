@@ -56,6 +56,29 @@ export class FPLDraftClient {
     return gameData.current_event ?? 1;
   }
 
+  async getDeadlines() {
+    const bootstrap = await this.getBootstrapStatic();
+    const currentGw = await this.getCurrentGameweek();
+    const eventsContainer = bootstrap.events ?? {};
+    
+    const events = Array.isArray(eventsContainer) 
+      ? eventsContainer 
+      : (eventsContainer.data ?? []);
+    
+    // Find current and next GW events
+    const currentEvent = events.find(e => e.id === currentGw);
+    const nextEvent = events.find(e => e.id === currentGw + 1);
+    
+    return {
+      current_gw: currentGw,
+      current_deadline: currentEvent?.deadline_time ?? null,
+      current_waivers: currentEvent?.waivers_time ?? null,
+      next_gw: currentGw + 1,
+      next_deadline: nextEvent?.deadline_time ?? null,
+      next_waivers: nextEvent?.waivers_time ?? null
+    };
+  }
+
   async getGameweekDates() {
     if (this._gameweekDates) return this._gameweekDates;
 

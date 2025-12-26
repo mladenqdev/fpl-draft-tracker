@@ -362,6 +362,70 @@ body {
   font-size: 16px;
 }
 
+/* Deadlines */
+.deadlines-container {
+  margin-top: 16px;
+  padding: 16px 20px;
+  background: var(--surface);
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
+
+.deadlines-row {
+  display: flex;
+  justify-content: space-around;
+  gap: 24px;
+}
+
+.deadline-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.deadline-label {
+  font-size: 12px;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.deadline-time {
+  font-size: 14px;
+  color: var(--text-primary);
+}
+
+.deadline-remaining {
+  font-size: 13px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: rgba(59, 130, 246, 0.15);
+  color: #60a5fa;
+}
+
+.deadline-remaining.passed {
+  background: rgba(107, 114, 128, 0.15);
+  color: var(--text-muted);
+}
+
+.deadline-remaining.urgent {
+  background: rgba(239, 68, 68, 0.15);
+  color: #f87171;
+  animation: pulse 2s infinite;
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.6;
+  }
+}
+
 /* Record */
 .record {
   font-family: "JetBrains Mono", monospace;
@@ -1988,6 +2052,31 @@ body {
 
   .tab {
     padding: 10px 16px;
+  }
+
+  .deadlines-container {
+    padding: 12px 16px;
+  }
+
+  .deadlines-row {
+    gap: 16px;
+  }
+
+  .deadline-item {
+    flex: 1;
+  }
+
+  .deadline-label {
+    font-size: 10px;
+  }
+
+  .deadline-time {
+    font-size: 12px;
+    text-align: center;
+  }
+
+  .deadline-remaining {
+    font-size: 11px;
     font-size: 14px;
   }
 
