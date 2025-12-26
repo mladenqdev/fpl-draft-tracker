@@ -137,9 +137,30 @@ export class FPLDraftClient {
     return response.data;
   }
 
+  async getFixture(fixtureId) {
+    // Get a specific fixture with fresh data
+    const response = await this.client.get(`${this.fplUrl}/fixtures/?event=${fixtureId}`);
+    // The API returns an array, find the specific fixture
+    const fixtures = response.data;
+    return fixtures.find(f => f.id === fixtureId) || null;
+  }
+
+  async getFixtureStats(fixtureId) {
+    // Fetch all fixtures and find the one we need (API doesn't have single fixture endpoint)
+    const response = await this.client.get(`${this.fplUrl}/fixtures/`);
+    const fixture = response.data.find(f => f.id === fixtureId);
+    return fixture || null;
+  }
+
   async getFplBootstrap() {
     const response = await this.client.get(`${this.fplUrl}/bootstrap-static/`);
     return response.data;
+  }
+
+  async getFplPlayersMap() {
+    const fplData = await this.getFplBootstrap();
+    const elements = fplData.elements ?? [];
+    return Object.fromEntries(elements.map(p => [p.id, { web_name: p.web_name, team: p.team }]));
   }
 
   async getExpectedPointsMap() {

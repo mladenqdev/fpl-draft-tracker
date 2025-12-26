@@ -895,4 +895,70 @@ export class LeagueDataProcessor {
       }
     };
   }
+
+  async getFixtureStats(fixtureId) {
+    const fixture = await this.client.getFixtureStats(fixtureId);
+    if (!fixture) return null;
+
+    // Use FPL players map (not Draft API) since fixture stats use FPL element IDs
+    const playersMap = await this.client.getFplPlayersMap();
+    const teamsMap = await this.client.getTeamsMap();
+
+    const homeTeam = teamsMap[fixture.team_h] || {};
+    const awayTeam = teamsMap[fixture.team_a] || {};
+
+    // Process stats - the API returns stats as an array with identifier and values
+    const processStats = (statsArray) => {
+      const result = {};
+      if (!statsArray) return result;
+      
+      for (const stat of statsArray) {
+        const identifier = stat.identifier;
+        result[identifier] = {
+          home: (stat.h || []).map(s => ({
+            player_id: s.element,
+            player_name: playersMap[s.element]?.web_name || `Player ${s.element}`,
+            value: s.value
+          })),
+          away: (stat.a || []).map(s => ({
+            player_id: s.element,
+            player_name: playersMap[s.element]?.web_name || `Player ${s.element}`,
+            value: s.value
+          }))
+        };
+      }
+      return result;
+    };
+
+    const stats = processStats(fixture.stats);
+
+    return {
+      id: fixture.id,
+      home_team: homeTeam.name || 'Unknown',
+      home_team_short: homeTeam.short_name || 'UNK',
+      home_team_id: fixture.team_h,
+      away_team: awayTeam.name || 'Unknown',
+      away_team_short: awayTeam.short_name || 'UNK',
+      away_team_id: fixture.team_a,
+      home_score: fixture.team_h_score,
+      away_score: fixture.team_a_score,
+      started: fixture.started || false,
+      finished: fixture.finished || false,
+      finished_provisional: fixture.finished_provisional || false,
+      minutes: fixture.minutes || 0,
+      stats: {
+        goals_scored: stats.goals_scored || { home: [], away: [] },
+        assists: stats.assists || { home: [], away: [] },
+        own_goals: stats.own_goals || { home: [], away: [] },
+        penalties_saved: stats.penalties_saved || { home: [], away: [] },
+        penalties_missed: stats.penalties_missed || { home: [], away: [] },
+        yellow_cards: stats.yellow_cards || { home: [], away: [] },
+        red_cards: stats.red_cards || { home: [], away: [] },
+        saves: stats.saves || { home: [], away: [] },
+        bonus: stats.bonus || { home: [], away: [] },
+        bps: stats.bps || { home: [], away: [] },
+        defensive_contribution: stats.defensive_contribution || { home: [], away: [] }
+      }
+    };
+  }
 }

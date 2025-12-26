@@ -96,6 +96,20 @@ app.get('/api/games/:gameweek?', async (req, res) => {
   }
 });
 
+app.get('/api/fixture/:fixtureId/stats', async (req, res) => {
+  try {
+    const fixtureId = parseInt(req.params.fixtureId);
+    const stats = await processor.getFixtureStats(fixtureId);
+    if (!stats) {
+      return res.status(404).json({ error: 'Fixture not found' });
+    }
+    res.json(stats);
+  } catch (e) {
+    console.error('Error getting fixture stats:', e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
 app.get('/api/league/:leagueId/bench', async (req, res) => {
   try {
     const benchData = await processor.getBenchPoints(req.params.leagueId);

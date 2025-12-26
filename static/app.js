@@ -473,27 +473,32 @@ class FPLDraftApp {
                     f.kickoff_time
                   )}</span>`;
 
+              const clickable = f.started || f.finished;
               return `
-              <div class="game-row ${f.finished ? "finished" : ""} ${
+              <div class="game-wrapper">
+                <div class="game-row ${f.finished ? "finished" : ""} ${
                 isLive ? "live" : ""
-              }">
-                <div class="team home">
-                  <span class="team-name">${f.home_team_short}</span>
-                  <img class="team-badge" src="${getBadge(
-                    f.home_team_id
-                  )}" alt="${
+              } ${clickable ? "clickable" : ""}" 
+                  ${clickable ? `data-fixture-id="${f.id}"` : ""}>
+                  <div class="team home">
+                    <span class="team-name">${f.home_team_short}</span>
+                    <img class="team-badge" src="${getBadge(
+                      f.home_team_id
+                    )}" alt="${
                 f.home_team_short
               }" onerror="this.style.display='none'">
-                </div>
-                <div class="game-center">${scoreOrTime}</div>
-                <div class="team away">
-                  <img class="team-badge" src="${getBadge(
-                    f.away_team_id
-                  )}" alt="${
+                  </div>
+                  <div class="game-center">${scoreOrTime}</div>
+                  <div class="team away">
+                    <img class="team-badge" src="${getBadge(
+                      f.away_team_id
+                    )}" alt="${
                 f.away_team_short
               }" onerror="this.style.display='none'">
-                  <span class="team-name">${f.away_team_short}</span>
+                    <span class="team-name">${f.away_team_short}</span>
+                  </div>
                 </div>
+                <div class="game-stats-container" id="game-stats-${f.id}"></div>
               </div>
             `;
             })
@@ -505,6 +510,97 @@ class FPLDraftApp {
       .join("");
 
     this.gamesContainer.innerHTML = html;
+    this.setupGameClickHandlers();
+  }
+
+  setupGameClickHandlers() {
+    const clickableGames = this.gamesContainer.querySelectorAll(
+      ".game-row.clickable"
+    );
+    clickableGames.forEach((row) => {
+      row.addEventListener("click", () => this.toggleGameStats(row));
+    });
+  }
+
+  async toggleGameStats(row) {
+    const fixtureId = row.dataset.fixtureId;
+    const statsContainer = document.getElementById(`game-stats-${fixtureId}`);
+    if (statsContainer.classList.contains("expanded")) {
+      statsContainer.classList.remove("expanded");
+      statsContainer.innerHTML = "";
+      return;
+    }
+
+    // Show loading
+    statsContainer.innerHTML =
+      '<div class="game-stats-loading">Loading stats...</div>';
+    statsContainer.classList.add("expanded");
+
+    try {
+      const response = await fetch(`/api/fixture/${fixtureId}/stats`);
+      if (!response.ok) throw new Error("Failed to fetch stats");
+      const data = await response.json();
+      this.renderGameStats(statsContainer, data);
+    } catch (error) {
+      statsContainer.innerHTML = `<div class="game-stats-error">Failed to load stats</div>`;
+    }
+  }
+
+  renderGameStats(container, data) {
+    const renderStatRow = (stat, label, showValue = false, limit = null) => {
+      if (!stat) return "";
+      let homeItems = stat.home || [];
+      let awayItems = stat.away || [];
+
+      if (homeItems.length === 0 && awayItems.length === 0) return "";
+
+      // Apply limit if specified
+      if (limit) {
+        homeItems = homeItems.slice(0, limit);
+        awayItems = awayItems.slice(0, limit);
+      }
+
+      const formatPlayer = (p) =>
+        showValue ? `${p.player_name} (${p.value})` : p.player_name;
+
+      const homeHtml = homeItems.map(formatPlayer).join("<br>") || "";
+      const awayHtml = awayItems.map(formatPlayer).join("<br>") || "";
+
+      return `
+        <div class="stat-section">
+          <div class="stat-header">${label}</div>
+          <div class="stat-row">
+            <div class="stat-home">${homeHtml}</div>
+            <div class="stat-divider"></div>
+            <div class="stat-away">${awayHtml}</div>
+          </div>
+        </div>
+      `;
+    };
+
+    const stats = data.stats;
+    let html = '<div class="game-stats">';
+
+    html += renderStatRow(stats.goals_scored, "Goals Scored");
+    html += renderStatRow(stats.assists, "Assists");
+    html += renderStatRow(stats.own_goals, "Own Goals");
+    html += renderStatRow(stats.yellow_cards, "Yellow Cards");
+    html += renderStatRow(stats.red_cards, "Red Cards");
+    html += renderStatRow(stats.saves, "Saves", true);
+    html += renderStatRow(stats.penalties_saved, "Penalties Saved");
+    html += renderStatRow(stats.penalties_missed, "Penalties Missed");
+    html += renderStatRow(stats.bps, "Bonus Points System", true, 5);
+    html += renderStatRow(stats.bonus, "Bonus Points", true);
+    html += renderStatRow(
+      stats.defensive_contribution,
+      "Defensive Contribution",
+      true,
+      5
+    );
+
+    html += "</div>";
+
+    container.innerHTML = html;
   }
 
   renderDeadlines() {
