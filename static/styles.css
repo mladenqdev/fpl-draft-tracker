@@ -1101,7 +1101,7 @@ body {
 }
 
 .modal-stat-value.highlight {
-  color: var(--accent-primary);
+  color: #ffffff;
 }
 
 .modal-stat-value.warning {
@@ -2266,6 +2266,24 @@ body {
   background-repeat: no-repeat;
   background-position: right 14px center;
   cursor: pointer;
+}
+
+/* Pitch Spinner - top left corner */
+.pitch-spinner {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  width: 18px;
+  height: 18px;
+  border: 2px solid rgba(255, 255, 255, 0.2);
+  border-top-color: var(--accent-secondary);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+  z-index: 10;
+}
+
+.pitch-spinner.hidden {
+  display: none;
 }
 
 /* Pitch Score Badge */

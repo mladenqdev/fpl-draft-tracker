@@ -172,13 +172,19 @@ class FPLDraftApp {
     const isDefender = ["GK", "DEF"].includes(player.position);
     const isAttacker = ["MID", "FWD"].includes(player.position);
 
-    // Minutes with started indicator
-    const startedText = player.started ? "Started" : "Sub";
+    // Minutes with started indicator - only show "Sub" if they actually played as sub
+    let minutesDisplay = player.minutes;
+    if (player.fixture_started) {
+      if (player.started) {
+        minutesDisplay = `${player.minutes} (Started)`;
+      } else if (player.minutes > 0) {
+        minutesDisplay = `${player.minutes} (Sub)`;
+      }
+      // If not started and 0 minutes, just show "0" (didn't play)
+    }
     stats.push({
       label: "Minutes",
-      value: player.fixture_started
-        ? `${player.minutes} (${startedText})`
-        : player.minutes,
+      value: minutesDisplay,
       show: true,
     });
 
@@ -1825,6 +1831,7 @@ class FPLDraftApp {
   async loadLiveData() {
     if (!this.leagueId || !this.liveEntryId) return;
 
+    this.showLiveSpinner();
     try {
       const response = await fetch(
         `/api/league/${this.leagueId}/live/${this.liveEntryId}`
@@ -1844,6 +1851,8 @@ class FPLDraftApp {
         <p class="empty-state error-state">Failed to load live data: ${error.message}</p>
       `;
       this.updateLiveStatus(false);
+    } finally {
+      this.hideLiveSpinner();
     }
   }
 
@@ -1863,9 +1872,20 @@ class FPLDraftApp {
     }
   }
 
+  showLiveSpinner() {
+    const spinner = document.getElementById("pitchSpinner");
+    if (spinner) spinner.classList.remove("hidden");
+  }
+
+  hideLiveSpinner() {
+    const spinner = document.getElementById("pitchSpinner");
+    if (spinner) spinner.classList.add("hidden");
+  }
+
   async refreshLiveData() {
     if (!this.leagueId || !this.liveEntryId) return;
 
+    this.showLiveSpinner();
     try {
       const response = await fetch(
         `/api/league/${this.leagueId}/live/${this.liveEntryId}`
@@ -1882,6 +1902,8 @@ class FPLDraftApp {
       this.updateLiveStatus(true);
     } catch (error) {
       console.error("Error refreshing live data:", error);
+    } finally {
+      this.hideLiveSpinner();
     }
   }
 
@@ -1940,6 +1962,7 @@ class FPLDraftApp {
     container.innerHTML = `
       <div class="pitch-container">
         <div class="pitch">
+          <div class="pitch-spinner hidden" id="pitchSpinner"></div>
           <div class="pitch-score-badge">
             <span class="pitch-points">${data.total_points}</span>
             <span class="pitch-formation">${data.formation}</span>
@@ -1987,11 +2010,15 @@ class FPLDraftApp {
     const showFixture = !gameStarted && player.opponent;
 
     // Points display logic
-    const pointsClass = player.fixture_finished
-      ? "finished"
-      : gameStarted
-      ? "has-points"
-      : "";
+    // Gray if: game finished, OR 0% chance of playing, OR didn't play
+    const isUnavailable = player.chance_of_playing === 0;
+    const didntPlay = player.fixture_finished && player.minutes === 0;
+    const pointsClass =
+      player.fixture_finished || isUnavailable || didntPlay
+        ? "finished"
+        : gameStarted
+        ? "has-points"
+        : "";
     const fixtureClass = showFixture ? "fixture-display" : "";
 
     // Build fixture string like "EVE (A)" or "ARS (H)"
