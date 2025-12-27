@@ -4,17 +4,33 @@ A Progressive Web App (PWA) to track your Fantasy Premier League Draft league st
 
 ## Features
 
-### League Standings
+### Standings Tab
+
+#### Season Standings
 
 - View current league standings with rank movements
 - W-D-L records, points for/against
 - Gameweek and total points
 
-### Monthly Stats
+#### Monthly Stats
 
 - See who scored the most points each month
 - Track monthly winners with crown badges
 - Gameweek breakdown per month
+
+### Games Tab 🆕
+
+- **Fixture Schedule**: View all Premier League fixtures by gameweek
+- **Live Scores**: Real-time score updates during matches
+- **Gameweek Navigation**: Browse previous and upcoming gameweeks
+- **Deadlines Display**: GW deadline and waivers deadline with countdown timers
+- **Match Stats**: Click any started/finished match to see detailed stats:
+  - Goals, assists, own goals
+  - Yellow/red cards
+  - Saves (goalkeepers)
+  - Bonus points (provisional and confirmed)
+  - BPS (Bonus Points System) leaders
+  - Defensive contributions
 
 ### Stats Tab
 
@@ -51,7 +67,7 @@ A Progressive Web App (PWA) to track your Fantasy Premier League Draft league st
 - Expandable per-gameweek breakdown
 - Identify managers leaving the most points on bench
 
-### Live Updates Tab 🆕
+### Live Updates Tab
 
 - **Pitch View**: Visual formation display with team jerseys
 - **Live Points**: Real-time points for each player (updates every 30 seconds)
@@ -60,13 +76,22 @@ A Progressive Web App (PWA) to track your Fantasy Premier League Draft league st
 - **Team Selector**: Switch between any team in your league
 - **Default Team**: Star your favorite team for auto-selection
 - **Bench Display**: See bench points too
+- **Fixture Display**: Shows opponent and venue for upcoming matches
+- **Availability Bars**: Color-coded player availability (red/orange/yellow)
+- **Player Stats Modal**: Click any player to see detailed stats:
+  - Minutes played, goals, assists
+  - Expected stats (xG, xA, xGC)
+  - Defensive contributions
+  - Cards, saves, bonus points
+  - Player news/injury updates
+- **Loading Indicator**: Spinner shows when data is refreshing
 
-### PWA Features 🆕
+### PWA Features
 
 - **Installable**: Add to home screen on iOS/Android
 - **Pull to Refresh**: Native-feeling refresh gesture on mobile
 - **Offline Support**: Static assets cached for faster loads
-- **URL Navigation**: Deep links to tabs (e.g., `#live`, `#stats/bench`)
+- **URL Navigation**: Deep links to tabs (e.g., `#live`, `#stats/bench`, `#games`)
 - **Tab Persistence**: Refresh stays on current tab
 
 ## Setup
@@ -97,8 +122,8 @@ The app will start at `http://localhost:5050`
 2. The app auto-loads with a default league, or enter any League ID
 3. Your league ID is saved in localStorage for next time
 4. Navigate between tabs:
-   - **Standings**: Current league table
-   - **Monthly**: Points per month
+   - **Standings**: Season standings and monthly breakdown
+   - **Games**: Fixture schedule with live scores and match stats
    - **Stats**: Expected Points, In Form Players, Fixtures, Bench Points
    - **Live**: Real-time pitch view with live points
 
@@ -126,6 +151,9 @@ The app will start at `http://localhost:5050`
 | `GET /api/league/<id>/predictions`    | Get predicted points for next GW            |
 | `GET /api/league/<id>/live/<entryId>` | Get live points for a specific team         |
 | `GET /api/gameweek/current`           | Get current gameweek number                 |
+| `GET /api/games/<gw>`                 | Get fixtures for a gameweek                 |
+| `GET /api/fixture/<id>/stats`         | Get detailed stats for a fixture            |
+| `GET /api/deadlines`                  | Get GW and waivers deadlines                |
 | `GET /api/players/in-form`            | Get top in-form players (query: gws, top)   |
 | `GET /api/players/expected-points`    | Get all players with expected points        |
 | `GET /api/fixtures/difficulty`        | Get fixture difficulty ratings (query: gws) |
@@ -149,12 +177,22 @@ fpl-draft-tracker/
     ├── manifest.json     # PWA manifest
     ├── sw.js             # Service worker
     ├── favicon.png       # App icon
-    └── icons/            # PWA icons
+    ├── icons/            # PWA icons
+    ├── jerseys/          # Team jersey images
+    └── badges/           # Team badge images
 ```
 
 ## Deployment
 
 The app is configured for deployment on Vercel. Simply connect your repository and deploy.
+
+## Analytics
+
+The app includes Google Analytics 4 (GA4) for tracking:
+
+- Page views and navigation
+- Tab usage patterns
+- User engagement metrics
 
 ## Tech Stack
 
@@ -164,6 +202,7 @@ The app is configured for deployment on Vercel. Simply connect your repository a
 - **API**: FPL Draft API + Main FPL API
 - **PWA**: Service Worker, Web App Manifest
 - **Pull to Refresh**: pulltorefresh.js
+- **Analytics**: Google Analytics 4
 
 ## Notes
 
@@ -174,3 +213,5 @@ The app is configured for deployment on Vercel. Simply connect your repository a
 - **Lazy Loading**: Heavy data (bench points, fixtures) loaded on demand
 - **LocalStorage**: Stores league ID and default team preference
 - **Mobile-First**: Responsive design optimized for all screen sizes
+- **Real Jerseys**: Actual team kit images for player cards
+- **Availability Status**: Players flagged with injury/suspension news
