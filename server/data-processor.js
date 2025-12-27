@@ -709,6 +709,7 @@ export class LeagueDataProcessor {
         own_goals: stats.own_goals ?? 0,
         penalties_saved: stats.penalties_saved ?? 0,
         penalties_missed: stats.penalties_missed ?? 0,
+        goals_conceded: stats.goals_conceded ?? 0,
         // Fixture info
         fixture_started: fixtureStarted,
         fixture_finished: fixtureInfo.finished ?? false,

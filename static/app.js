@@ -56,6 +56,8 @@ class FPLDraftApp {
     this.gamesGw = document.getElementById("gamesGw");
     this.prevGwBtn = document.getElementById("prevGw");
     this.nextGwBtn = document.getElementById("nextGw");
+    this.playerModal = document.getElementById("playerModal");
+    this.playerModalBody = document.getElementById("playerModalBody");
 
     // Event listeners
     this.loadBtn.addEventListener("click", () => this.loadLeague());
@@ -95,8 +97,203 @@ class FPLDraftApp {
     // Handle URL navigation
     this.setupUrlNavigation();
 
+    // Setup player modal
+    this.setupPlayerModal();
+
     // Check for saved league ID or configured one
     this.checkConfig();
+  }
+
+  setupPlayerModal() {
+    // Close on backdrop click
+    this.playerModal
+      .querySelector(".player-modal-backdrop")
+      .addEventListener("click", () => {
+        this.closePlayerModal();
+      });
+
+    // Close on X button click
+    this.playerModal
+      .querySelector(".player-modal-close")
+      .addEventListener("click", () => {
+        this.closePlayerModal();
+      });
+
+    // Close on Escape key
+    document.addEventListener("keydown", (e) => {
+      if (
+        e.key === "Escape" &&
+        !this.playerModal.classList.contains("hidden")
+      ) {
+        this.closePlayerModal();
+      }
+    });
+  }
+
+  openPlayerModal(playerId) {
+    // Find player in live data
+    if (!this.liveData) return;
+
+    const allPlayers = [
+      ...(this.liveData.starting_xi || []),
+      ...(this.liveData.bench || []),
+    ];
+    const player = allPlayers.find((p) => p.id === playerId);
+    if (!player) return;
+
+    this.playerModalBody.innerHTML = this.renderPlayerModalContent(player);
+    this.playerModal.classList.remove("hidden");
+  }
+
+  closePlayerModal() {
+    this.playerModal.classList.add("hidden");
+  }
+
+  renderPlayerModalContent(player) {
+    const jerseyPath = this.getJerseyPath(player.team_id, player.position);
+    const jerseyHtml = jerseyPath
+      ? `<img src="${jerseyPath}" alt="${player.team}">`
+      : "";
+
+    const matchStatus = player.fixture_finished
+      ? "FT"
+      : player.fixture_started
+      ? `${player.minutes}'`
+      : "Not started";
+
+    const opponent = player.opponent
+      ? `${player.opponent_name || player.opponent} (${
+          player.is_home ? "H" : "A"
+        })`
+      : "-";
+
+    // Build stats array - only show relevant ones
+    const stats = [];
+
+    // Minutes with subbed off indicator
+    let minutesValue = player.minutes;
+    // If game finished and played less than 90, they were subbed off (if started) around that minute
+    const wasSubbedOff =
+      player.fixture_finished && player.minutes > 0 && player.minutes < 90;
+    if (wasSubbedOff) {
+      minutesValue = `${player.minutes} (off ~${player.minutes}')`;
+    }
+    stats.push({ label: "Minutes", value: minutesValue, show: true });
+
+    if (player.goals > 0) {
+      stats.push({ label: "Goals", value: player.goals, class: "highlight" });
+    }
+    if (player.assists > 0) {
+      stats.push({
+        label: "Assists",
+        value: player.assists,
+        class: "highlight",
+      });
+    }
+    if (player.clean_sheet > 0 && ["GK", "DEF"].includes(player.position)) {
+      stats.push({ label: "Clean Sheet", value: "✓", class: "highlight" });
+    }
+    if (player.saves > 0) {
+      stats.push({ label: "Saves", value: player.saves });
+    }
+    if (player.goals_conceded > 0 && ["GK", "DEF"].includes(player.position)) {
+      stats.push({ label: "Goals Conceded", value: player.goals_conceded });
+    }
+    if (player.yellow_cards > 0) {
+      stats.push({
+        label: "Yellow Card",
+        value: player.yellow_cards,
+        class: "warning",
+      });
+    }
+    if (player.red_cards > 0) {
+      stats.push({
+        label: "Red Card",
+        value: player.red_cards,
+        class: "danger",
+      });
+    }
+    if (player.own_goals > 0) {
+      stats.push({
+        label: "Own Goals",
+        value: player.own_goals,
+        class: "danger",
+      });
+    }
+    if (player.penalties_saved > 0) {
+      stats.push({
+        label: "Pen Saved",
+        value: player.penalties_saved,
+        class: "highlight",
+      });
+    }
+    if (player.penalties_missed > 0) {
+      stats.push({
+        label: "Pen Missed",
+        value: player.penalties_missed,
+        class: "danger",
+      });
+    }
+
+    stats.push({
+      label: "BPS",
+      value: player.bps,
+      show: player.fixture_started,
+    });
+
+    if (player.bonus > 0) {
+      const bonusLabel = player.bonus_provisional ? "Bonus (prov.)" : "Bonus";
+      stats.push({
+        label: bonusLabel,
+        value: player.bonus,
+        class: "highlight",
+      });
+    }
+
+    const statsHtml = stats
+      .filter((s) => s.show !== false)
+      .map(
+        (s) => `
+        <div class="modal-stat-item">
+          <span class="modal-stat-label">${s.label}</span>
+          <span class="modal-stat-value ${s.class || ""}">${s.value}</span>
+        </div>
+      `
+      )
+      .join("");
+
+    const captainLabel = player.is_captain
+      ? " (C)"
+      : player.is_vice_captain
+      ? " (V)"
+      : "";
+
+    return `
+      <div class="modal-player-header">
+        <div class="modal-player-jersey">${jerseyHtml}</div>
+        <div class="modal-player-info">
+          <h3>${this.escapeHtml(
+            player.full_name || player.name
+          )}${captainLabel}</h3>
+          <div class="modal-player-meta">${player.position} · ${
+      player.team_name || player.team
+    }</div>
+        </div>
+      </div>
+      <div class="modal-player-points">
+        <div class="points-value">${player.points}</div>
+        <div class="points-label">Points${
+          player.multiplier > 1 ? ` (×${player.multiplier})` : ""
+        }</div>
+      </div>
+      <div class="modal-stat-item full-width" style="margin-bottom: 12px;">
+        <span class="modal-stat-label">vs ${opponent}</span>
+        <span class="modal-stat-value">${matchStatus}</span>
+      </div>
+      <div class="modal-stats-grid">
+        ${statsHtml}
+      </div>
+    `;
   }
 
   setupUrlNavigation() {
@@ -1727,6 +1924,14 @@ class FPLDraftApp {
         </div>
       </div>
     `;
+
+    // Add click handlers to player cards
+    container.querySelectorAll(".player-card").forEach((card) => {
+      card.addEventListener("click", () => {
+        const playerId = parseInt(card.dataset.playerId);
+        if (playerId) this.openPlayerModal(playerId);
+      });
+    });
   }
 
   renderPlayerCard(player, pointChange) {
@@ -1776,7 +1981,7 @@ class FPLDraftApp {
       : this.renderFallbackJersey(player.team_color);
 
     return `
-      <div class="player-card ${changeClass}">
+      <div class="player-card ${changeClass}" data-player-id="${player.id}">
         <div class="jersey">
           ${jerseyHtml}
           ${player.is_captain ? '<span class="captain-badge">C</span>' : ""}
