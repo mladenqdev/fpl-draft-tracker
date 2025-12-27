@@ -169,17 +169,20 @@ class FPLDraftApp {
 
     // Build stats array - only show relevant ones
     const stats = [];
+    const isDefender = ["GK", "DEF"].includes(player.position);
+    const isAttacker = ["MID", "FWD"].includes(player.position);
 
-    // Minutes with subbed off indicator
-    let minutesValue = player.minutes;
-    // If game finished and played less than 90, they were subbed off (if started) around that minute
-    const wasSubbedOff =
-      player.fixture_finished && player.minutes > 0 && player.minutes < 90;
-    if (wasSubbedOff) {
-      minutesValue = `${player.minutes} (off ~${player.minutes}')`;
-    }
-    stats.push({ label: "Minutes", value: minutesValue, show: true });
+    // Minutes with started indicator
+    const startedText = player.started ? "Started" : "Sub";
+    stats.push({
+      label: "Minutes",
+      value: player.fixture_started
+        ? `${player.minutes} (${startedText})`
+        : player.minutes,
+      show: true,
+    });
 
+    // Goals & Assists
     if (player.goals > 0) {
       stats.push({ label: "Goals", value: player.goals, class: "highlight" });
     }
@@ -190,15 +193,48 @@ class FPLDraftApp {
         class: "highlight",
       });
     }
-    if (player.clean_sheet > 0 && ["GK", "DEF"].includes(player.position)) {
-      stats.push({ label: "Clean Sheet", value: "✓", class: "highlight" });
+
+    // xG & xA for attackers/midfielders (show if game started)
+    if (isAttacker && player.fixture_started) {
+      if (player.expected_goals > 0) {
+        stats.push({ label: "xG", value: player.expected_goals.toFixed(2) });
+      }
+      if (player.expected_assists > 0) {
+        stats.push({ label: "xA", value: player.expected_assists.toFixed(2) });
+      }
     }
+
+    // Clean sheet & defensive stats for GK/DEF
+    if (isDefender) {
+      if (player.clean_sheet > 0) {
+        stats.push({ label: "Clean Sheet", value: "✓", class: "highlight" });
+      }
+      if (player.goals_conceded > 0) {
+        stats.push({ label: "Goals Conceded", value: player.goals_conceded });
+      }
+      // xGC for defenders
+      if (player.fixture_started && player.expected_goals_conceded > 0) {
+        stats.push({
+          label: "xGC",
+          value: player.expected_goals_conceded.toFixed(2),
+        });
+      }
+    }
+
+    // Saves for GK
     if (player.saves > 0) {
       stats.push({ label: "Saves", value: player.saves });
     }
-    if (player.goals_conceded > 0 && ["GK", "DEF"].includes(player.position)) {
-      stats.push({ label: "Goals Conceded", value: player.goals_conceded });
+
+    // Defensive contribution (for all positions that have it)
+    if (player.defensive_contribution > 0) {
+      stats.push({
+        label: "Def. Contrib.",
+        value: player.defensive_contribution,
+      });
     }
+
+    // Cards and negatives
     if (player.yellow_cards > 0) {
       stats.push({
         label: "Yellow Card",
@@ -235,6 +271,7 @@ class FPLDraftApp {
       });
     }
 
+    // BPS & Bonus
     stats.push({
       label: "BPS",
       value: player.bps,
@@ -280,6 +317,13 @@ class FPLDraftApp {
     }</div>
         </div>
       </div>
+      ${
+        player.news
+          ? `<div class="modal-player-news">${this.escapeHtml(
+              player.news
+            )}</div>`
+          : ""
+      }
       <div class="modal-player-points">
         <div class="points-value">${player.points}</div>
         <div class="points-label">Points${
@@ -1943,7 +1987,11 @@ class FPLDraftApp {
     const showFixture = !gameStarted && player.opponent;
 
     // Points display logic
-    const pointsClass = gameStarted && player.points > 0 ? "has-points" : "";
+    const pointsClass = player.fixture_finished
+      ? "finished"
+      : gameStarted
+      ? "has-points"
+      : "";
     const fixtureClass = showFixture ? "fixture-display" : "";
 
     // Build fixture string like "EVE (A)" or "ARS (H)"
@@ -1980,8 +2028,23 @@ class FPLDraftApp {
         )}</div>`
       : this.renderFallbackJersey(player.team_color);
 
+    // Availability indicator based on chance_of_playing
+    // 0 = red (out), 25 = orange (unlikely), 50 = yellow (doubtful), 75 = light (slight doubt)
+    const chance = player.chance_of_playing;
+    let availabilityBar = "";
+    if (chance === 0) {
+      availabilityBar = '<div class="availability-bar chance-0"></div>';
+    } else if (chance === 25) {
+      availabilityBar = '<div class="availability-bar chance-25"></div>';
+    } else if (chance === 50) {
+      availabilityBar = '<div class="availability-bar chance-50"></div>';
+    } else if (chance === 75) {
+      availabilityBar = '<div class="availability-bar chance-75"></div>';
+    }
+
     return `
       <div class="player-card ${changeClass}" data-player-id="${player.id}">
+        ${availabilityBar}
         <div class="jersey">
           ${jerseyHtml}
           ${player.is_captain ? '<span class="captain-badge">C</span>' : ""}

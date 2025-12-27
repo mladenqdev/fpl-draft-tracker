@@ -575,7 +575,7 @@ export class LeagueDataProcessor {
         const homeTeamInfo = teamsMap[fixture.team_h] ?? {};
         const awayTeamInfo = teamsMap[fixture.team_a] ?? {};
         const started = fixture.started ?? false;
-        const finished = fixture.finished ?? false;
+        const finished = fixture.finished_provisional ?? fixture.finished ?? false;
         
         // For home team: opponent is away team
         fixturesByTeam[fixture.team_h] = {
@@ -710,13 +710,24 @@ export class LeagueDataProcessor {
         penalties_saved: stats.penalties_saved ?? 0,
         penalties_missed: stats.penalties_missed ?? 0,
         goals_conceded: stats.goals_conceded ?? 0,
+        // Advanced stats
+        expected_goals: parseFloat(stats.expected_goals) || 0,
+        expected_assists: parseFloat(stats.expected_assists) || 0,
+        expected_goal_involvements: parseFloat(stats.expected_goal_involvements) || 0,
+        expected_goals_conceded: parseFloat(stats.expected_goals_conceded) || 0,
+        defensive_contribution: stats.defensive_contribution ?? 0,
+        started: stats.starts ?? 0,
         // Fixture info
         fixture_started: fixtureStarted,
         fixture_finished: fixtureInfo.finished ?? false,
         opponent: fixtureInfo.opponent ?? null,
         opponent_name: fixtureInfo.opponent_name ?? null,
         is_home: fixtureInfo.is_home ?? null,
-        has_played: hasPlayed
+        has_played: hasPlayed,
+        // Availability info
+        chance_of_playing: playerInfo.chance_of_playing_next_round,
+        news: playerInfo.news ?? '',
+        status: playerInfo.status ?? 'a'
       };
 
       if (position <= 11) {
