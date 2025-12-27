@@ -829,8 +829,32 @@ class FPLDraftApp {
     const stats = data.stats;
     let html = '<div class="game-stats">';
 
-    html += renderStatRow(stats.goals_scored, "Goals Scored");
-    html += renderStatRow(stats.assists, "Assists");
+    // Show count for goals/assists if more than 1
+    const renderWithCount = (stat, label) => {
+      if (!stat) return "";
+      const homeItems = stat.home || [];
+      const awayItems = stat.away || [];
+      if (homeItems.length === 0 && awayItems.length === 0) return "";
+
+      const formatPlayer = (p) =>
+        p.value > 1 ? `${p.player_name} ×${p.value}` : p.player_name;
+      const homeHtml = homeItems.map(formatPlayer).join("<br>") || "";
+      const awayHtml = awayItems.map(formatPlayer).join("<br>") || "";
+
+      return `
+        <div class="stat-section">
+          <div class="stat-header">${label}</div>
+          <div class="stat-row">
+            <div class="stat-home">${homeHtml}</div>
+            <div class="stat-divider"></div>
+            <div class="stat-away">${awayHtml}</div>
+          </div>
+        </div>
+      `;
+    };
+
+    html += renderWithCount(stats.goals_scored, "Goals Scored");
+    html += renderWithCount(stats.assists, "Assists");
     html += renderStatRow(stats.own_goals, "Own Goals");
     html += renderStatRow(stats.yellow_cards, "Yellow Cards");
     html += renderStatRow(stats.red_cards, "Red Cards");
