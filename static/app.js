@@ -541,12 +541,6 @@ class FPLDraftApp {
       // Reload player EP data if available filter is selected
       if (this.playerEpFilter === "available" && this.playerEpDataLoaded) {
         this.playerEpDataLoaded = false;
-        if (
-          this.currentTab === "stats" &&
-          this.currentStatsSubTab === "playerep"
-        ) {
-          this.loadPlayerEpData(true);
-        }
       }
 
       // Load data for current tab if needed (for URL restoration)

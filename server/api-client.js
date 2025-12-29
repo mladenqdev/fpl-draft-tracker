@@ -2,20 +2,20 @@
  * FPL Draft API Client
  * Handles all communication with the draft.premierleague.com API
  */
-import axios from 'axios';
-import { config } from './config.js';
+import axios from "axios";
+import { config } from "./config.js";
 
 export class FPLDraftClient {
   constructor() {
     this.baseUrl = config.API_BASE_URL;
     this.fplUrl = config.FPL_API_URL;
-    
+
     // Create axios instance with default config
     this.client = axios.create({
       headers: {
-        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
-        'Accept': 'application/json',
-      }
+        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+        Accept: "application/json",
+      },
     });
 
     // Cache for bootstrap data
@@ -25,24 +25,32 @@ export class FPLDraftClient {
 
   async getBootstrapStatic() {
     if (!this._bootstrapData) {
-      const response = await this.client.get(`${this.baseUrl}/bootstrap-static`);
+      const response = await this.client.get(
+        `${this.baseUrl}/bootstrap-static`
+      );
       this._bootstrapData = response.data;
     }
     return this._bootstrapData;
   }
 
   async getLeagueDetails(leagueId) {
-    const response = await this.client.get(`${this.baseUrl}/league/${leagueId}/details`);
+    const response = await this.client.get(
+      `${this.baseUrl}/league/${leagueId}/details`
+    );
     return response.data;
   }
 
   async getEntryEvent(entryId, eventId) {
-    const response = await this.client.get(`${this.baseUrl}/entry/${entryId}/event/${eventId}`);
+    const response = await this.client.get(
+      `${this.baseUrl}/entry/${entryId}/event/${eventId}`
+    );
     return response.data;
   }
 
   async getEntryHistory(entryId) {
-    const response = await this.client.get(`${this.baseUrl}/entry/${entryId}/history`);
+    const response = await this.client.get(
+      `${this.baseUrl}/entry/${entryId}/history`
+    );
     return response.data;
   }
 
@@ -60,22 +68,22 @@ export class FPLDraftClient {
     const bootstrap = await this.getBootstrapStatic();
     const currentGw = await this.getCurrentGameweek();
     const eventsContainer = bootstrap.events ?? {};
-    
-    const events = Array.isArray(eventsContainer) 
-      ? eventsContainer 
-      : (eventsContainer.data ?? []);
-    
+
+    const events = Array.isArray(eventsContainer)
+      ? eventsContainer
+      : eventsContainer.data ?? [];
+
     // Find current and next GW events
-    const currentEvent = events.find(e => e.id === currentGw);
-    const nextEvent = events.find(e => e.id === currentGw + 1);
-    
+    const currentEvent = events.find((e) => e.id === currentGw);
+    const nextEvent = events.find((e) => e.id === currentGw + 1);
+
     return {
       current_gw: currentGw,
       current_deadline: currentEvent?.deadline_time ?? null,
       current_waivers: currentEvent?.waivers_time ?? null,
       next_gw: currentGw + 1,
       next_deadline: nextEvent?.deadline_time ?? null,
-      next_waivers: nextEvent?.waivers_time ?? null
+      next_waivers: nextEvent?.waivers_time ?? null,
     };
   }
 
@@ -84,50 +92,52 @@ export class FPLDraftClient {
 
     const bootstrap = await this.getBootstrapStatic();
     const eventsContainer = bootstrap.events ?? {};
-    
+
     // Events can be a dict with 'data' or a list
-    const events = Array.isArray(eventsContainer) 
-      ? eventsContainer 
-      : (eventsContainer.data ?? []);
+    const events = Array.isArray(eventsContainer)
+      ? eventsContainer
+      : eventsContainer.data ?? [];
 
     this._gameweekDates = {};
-    
+
     for (const event of events) {
       const gwId = event.id;
       const deadline = event.deadline_time;
-      
+
       if (gwId && deadline) {
         try {
           const dt = new Date(deadline);
           this._gameweekDates[gwId] = {
-            month: dt.toLocaleString('en-US', { month: 'long' }),
+            month: dt.toLocaleString("en-US", { month: "long" }),
             monthNum: dt.getMonth() + 1,
             year: dt.getFullYear(),
-            date: dt
+            date: dt,
           };
         } catch (e) {
           // Skip invalid dates
         }
       }
     }
-    
+
     return this._gameweekDates;
   }
 
   async getPlayersMap() {
     const bootstrap = await this.getBootstrapStatic();
     const elements = bootstrap.elements ?? [];
-    return Object.fromEntries(elements.map(p => [p.id, p]));
+    return Object.fromEntries(elements.map((p) => [p.id, p]));
   }
 
   async getTeamsMap() {
     const bootstrap = await this.getBootstrapStatic();
     const teams = bootstrap.teams ?? [];
-    return Object.fromEntries(teams.map(t => [t.id, t]));
+    return Object.fromEntries(teams.map((t) => [t.id, t]));
   }
 
   async getEventLive(eventId) {
-    const response = await this.client.get(`${this.baseUrl}/event/${eventId}/live`);
+    const response = await this.client.get(
+      `${this.baseUrl}/event/${eventId}/live`
+    );
     return response.data;
   }
 
@@ -139,16 +149,18 @@ export class FPLDraftClient {
 
   async getFixture(fixtureId) {
     // Get a specific fixture with fresh data
-    const response = await this.client.get(`${this.fplUrl}/fixtures/?event=${fixtureId}`);
+    const response = await this.client.get(
+      `${this.fplUrl}/fixtures/?event=${fixtureId}`
+    );
     // The API returns an array, find the specific fixture
     const fixtures = response.data;
-    return fixtures.find(f => f.id === fixtureId) || null;
+    return fixtures.find((f) => f.id === fixtureId) || null;
   }
 
   async getFixtureStats(fixtureId) {
     // Fetch all fixtures and find the one we need (API doesn't have single fixture endpoint)
     const response = await this.client.get(`${this.fplUrl}/fixtures/`);
-    const fixture = response.data.find(f => f.id === fixtureId);
+    const fixture = response.data.find((f) => f.id === fixtureId);
     return fixture || null;
   }
 
@@ -160,48 +172,54 @@ export class FPLDraftClient {
   async getFplPlayersMap() {
     const fplData = await this.getFplBootstrap();
     const elements = fplData.elements ?? [];
-    return Object.fromEntries(elements.map(p => [p.id, { web_name: p.web_name, team: p.team }]));
+    return Object.fromEntries(
+      elements.map((p) => [p.id, { web_name: p.web_name, team: p.team }])
+    );
   }
 
   async getExpectedPointsMap() {
     const fplData = await this.getFplBootstrap();
     const elements = fplData.elements ?? [];
-    
-    return Object.fromEntries(elements.map(p => [
-      p.id,
-      {
-        epNext: parseFloat(p.ep_next) || 0,
-        epThis: parseFloat(p.ep_this) || 0,
-        webName: p.web_name ?? '',
-        form: parseFloat(p.form) || 0,
-        news: p.news ?? '',
-        chanceOfPlaying: p.chance_of_playing_next_round
-      }
-    ]));
+
+    return Object.fromEntries(
+      elements.map((p) => [
+        p.id,
+        {
+          epNext: parseFloat(p.ep_next) || 0,
+          epThis: parseFloat(p.ep_this) || 0,
+          webName: p.web_name ?? "",
+          form: parseFloat(p.form) || 0,
+          news: p.news ?? "",
+          chanceOfPlaying: p.chance_of_playing_next_round,
+        },
+      ])
+    );
   }
 
   async getAllPlayersEp() {
     const fplData = await this.getFplBootstrap();
     const elements = fplData.elements ?? [];
-    const teams = Object.fromEntries((fplData.teams ?? []).map(t => [t.id, t]));
-    const positions = { 1: 'GK', 2: 'DEF', 3: 'MID', 4: 'FWD' };
+    const teams = Object.fromEntries(
+      (fplData.teams ?? []).map((t) => [t.id, t])
+    );
+    const positions = { 1: "GK", 2: "DEF", 3: "MID", 4: "FWD" };
 
-    const players = elements.map(p => {
+    const players = elements.map((p) => {
       const epNext = parseFloat(p.ep_next) || 0;
       const teamInfo = teams[p.team] ?? {};
 
       return {
         id: p.id,
-        name: p.web_name ?? '',
-        full_name: `${p.first_name ?? ''} ${p.second_name ?? ''}`.trim(),
-        team: teamInfo.short_name ?? '',
-        team_name: teamInfo.name ?? '',
-        position: positions[p.element_type] ?? '',
+        name: p.web_name ?? "",
+        full_name: `${p.first_name ?? ""} ${p.second_name ?? ""}`.trim(),
+        team: teamInfo.short_name ?? "",
+        team_name: teamInfo.name ?? "",
+        position: positions[p.element_type] ?? "",
         ep_next: epNext,
         form: parseFloat(p.form) || 0,
-        news: p.news ?? '',
+        news: p.news ?? "",
         chance_of_playing: p.chance_of_playing_next_round,
-        total_points: p.total_points ?? 0
+        total_points: p.total_points ?? 0,
       };
     });
 
@@ -212,29 +230,38 @@ export class FPLDraftClient {
     const leagueData = await this.getLeagueDetails(leagueId);
     const leagueEntries = leagueData.league_entries ?? [];
     const currentGw = await this.getCurrentGameweek();
-    
+
     const ownedPlayerIds = new Set();
-    
-    for (const entry of leagueEntries) {
-      const entryId = entry.entry_id;
-      if (!entryId) continue;
-      
-      try {
-        const eventData = await this.getEntryEvent(entryId, currentGw);
-        const picks = eventData.picks ?? [];
-        
-        for (const pick of picks) {
-          const playerId = pick.element;
-          if (playerId) {
-            ownedPlayerIds.add(playerId);
+
+    const fetchPromises = leagueEntries
+      .filter((entry) => entry.entry_id)
+      .map((entry) =>
+        this.getEntryEvent(entry.entry_id, currentGw)
+          .then((eventData) => ({
+            success: true,
+            picks: eventData.picks ?? [],
+          }))
+          .catch((e) => {
+            console.error(
+              `Error fetching picks for entry ${entry.entry_id}:`,
+              e.message
+            );
+            return { success: false };
+          })
+      );
+
+    const results = await Promise.all(fetchPromises);
+
+    for (const result of results) {
+      if (result.success) {
+        for (const pick of result.picks) {
+          if (pick.element) {
+            ownedPlayerIds.add(pick.element);
           }
         }
-      } catch (e) {
-        console.error(`Error fetching picks for entry ${entryId}:`, e.message);
       }
     }
-    
+
     return ownedPlayerIds;
   }
 }
-
