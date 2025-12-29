@@ -207,5 +207,34 @@ export class FPLDraftClient {
 
     return players.sort((a, b) => b.ep_next - a.ep_next);
   }
+
+  async getOwnedPlayersInLeague(leagueId) {
+    const leagueData = await this.getLeagueDetails(leagueId);
+    const leagueEntries = leagueData.league_entries ?? [];
+    const currentGw = await this.getCurrentGameweek();
+    
+    const ownedPlayerIds = new Set();
+    
+    for (const entry of leagueEntries) {
+      const entryId = entry.entry_id;
+      if (!entryId) continue;
+      
+      try {
+        const eventData = await this.getEntryEvent(entryId, currentGw);
+        const picks = eventData.picks ?? [];
+        
+        for (const pick of picks) {
+          const playerId = pick.element;
+          if (playerId) {
+            ownedPlayerIds.add(playerId);
+          }
+        }
+      } catch (e) {
+        console.error(`Error fetching picks for entry ${entryId}:`, e.message);
+      }
+    }
+    
+    return ownedPlayerIds;
+  }
 }
 

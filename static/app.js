@@ -18,6 +18,7 @@ class FPLDraftApp {
     this.predictionsDataLoaded = false;
     this.playerEpData = null;
     this.playerEpDataLoaded = false;
+    this.playerEpFilter = "available";
 
     // Games tab state
     this.gamesData = null;
@@ -85,6 +86,15 @@ class FPLDraftApp {
     // Player search
     this.playerSearch.addEventListener("input", (e) => {
       this.handlePlayerSearch(e.target.value);
+    });
+
+    // EP filter tabs (use event delegation since tabs might not exist initially)
+    document.addEventListener("click", (e) => {
+      if (e.target.closest(".ep-filter-tab")) {
+        const tab = e.target.closest(".ep-filter-tab");
+        const filter = tab.dataset.filter;
+        this.switchEpFilter(filter);
+      }
     });
 
     // Games GW navigation
@@ -527,6 +537,17 @@ class FPLDraftApp {
 
       this.renderStandings();
       this.renderMonthly();
+
+      // Reload player EP data if available filter is selected
+      if (this.playerEpFilter === "available" && this.playerEpDataLoaded) {
+        this.playerEpDataLoaded = false;
+        if (
+          this.currentTab === "stats" &&
+          this.currentStatsSubTab === "playerep"
+        ) {
+          this.loadPlayerEpData(true);
+        }
+      }
 
       // Load data for current tab if needed (for URL restoration)
       this.loadCurrentTabData();
@@ -1234,8 +1255,16 @@ class FPLDraftApp {
     }
   }
 
-  async loadPlayerEpData() {
-    if (this.playerEpDataLoaded) return;
+  async loadPlayerEpData(forceReload = false) {
+    if (this.playerEpDataLoaded && !forceReload) return;
+
+    const filterAvailable = this.playerEpFilter === "available";
+    if (filterAvailable && !this.leagueId) {
+      this.playerEpResults.innerHTML = `
+        <p class="empty-state">Please load a league first to see available players</p>
+      `;
+      return;
+    }
 
     this.playerEpResults.innerHTML = `
       <div class="loading-stats">
@@ -1245,18 +1274,45 @@ class FPLDraftApp {
     `;
 
     try {
-      const response = await fetch("/api/players/expected-points");
+      const url = `/api/players/expected-points${
+        filterAvailable && this.leagueId
+          ? `?league_id=${this.leagueId}&filter_available=true`
+          : ""
+      }`;
+
+      const response = await fetch(url);
       if (!response.ok) throw new Error("API returned " + response.status);
 
       this.playerEpData = await response.json();
       this.playerEpDataLoaded = true;
       this.epNextGw.textContent = this.playerEpData.next_gw;
-      this.renderPlayerEp();
+      const currentSearch = this.playerSearch.value;
+      this.renderPlayerEp(currentSearch);
     } catch (error) {
       this.playerEpResults.innerHTML = `
         <p class="empty-state error-state">Failed to load player data: ${error.message}</p>
       `;
     }
+  }
+
+  switchEpFilter(filter) {
+    if (this.playerEpFilter === filter) return;
+
+    this.playerEpFilter = filter;
+
+    document.querySelectorAll(".ep-filter-tab").forEach((tab) => {
+      tab.classList.toggle("active", tab.dataset.filter === filter);
+    });
+
+    if (filter === "available" && !this.leagueId) {
+      this.playerEpResults.innerHTML = `
+        <p class="empty-state">Please load a league first to see available players</p>
+      `;
+      return;
+    }
+
+    this.playerEpDataLoaded = false;
+    this.loadPlayerEpData(true);
   }
 
   async loadTeamPredictionsData() {
@@ -1314,9 +1370,10 @@ class FPLDraftApp {
       return;
     }
 
+    const filterLabel = this.playerEpFilter === "available" ? "Available " : "";
     const title = query
       ? `Results for "${this.escapeHtml(searchQuery)}"`
-      : "Top 5 Expected Points";
+      : `Top 5 ${filterLabel}Expected Points`;
 
     this.playerEpResults.innerHTML = `
       <div class="player-ep-list">

@@ -155,8 +155,17 @@ app.get('/api/league/:leagueId/predictions', async (req, res) => {
 
 app.get('/api/players/expected-points', async (req, res) => {
   try {
-    const players = await client.getAllPlayersEp();
+    const leagueId = req.query.league_id;
+    const filterAvailable = req.query.filter_available === 'true';
+    
+    let players = await client.getAllPlayersEp();
     const currentGw = await client.getCurrentGameweek();
+    
+    if (filterAvailable && leagueId) {
+      const ownedPlayerIds = await client.getOwnedPlayersInLeague(leagueId);
+      players = players.filter(p => !ownedPlayerIds.has(p.id));
+    }
+    
     res.json({
       current_gw: currentGw,
       next_gw: currentGw + 1,

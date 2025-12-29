@@ -140,7 +140,7 @@ body {
 /* League Banner */
 .league-banner {
   background: linear-gradient(135deg, var(--accent-primary), #1a0033);
-  padding: 24px 32px;
+  padding: 12px 24px;
   border-radius: var(--border-radius);
   margin-bottom: 24px;
   display: flex;
@@ -1569,6 +1569,38 @@ body {
 
 .player-ep-content {
   padding: 16px 20px;
+}
+
+.ep-filter-tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 16px;
+  background: var(--bg-secondary);
+  padding: 4px;
+  border-radius: 8px;
+  width: fit-content;
+}
+
+.ep-filter-tab {
+  padding: 8px 16px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  font-family: var(--font-family);
+  cursor: pointer;
+  border-radius: 6px;
+  transition: all 0.2s;
+}
+
+.ep-filter-tab:hover {
+  color: var(--text-primary);
+}
+
+.ep-filter-tab.active {
+  background: var(--bg-card);
+  color: var(--accent-secondary);
 }
 
 .player-search-box {
