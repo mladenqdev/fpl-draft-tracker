@@ -72,50 +72,62 @@ export class LeagueDataProcessor {
     // Initialize monthly data structure
     const monthlyData = {};
 
-    for (const entry of leagueEntries) {
-      const entryId = entry.entry_id;
-      const entryName = entry.entry_name ?? 'Unknown';
-      const playerName = `${entry.player_first_name ?? ''} ${entry.player_last_name ?? ''}`.trim();
+    // Fetch all entry histories in parallel for better performance
+    const entryHistoryPromises = leagueEntries
+      .filter(entry => entry.entry_id)
+      .map(entry => 
+        this.client.getEntryHistory(entry.entry_id)
+          .then(history => ({
+            success: true,
+            entryId: entry.entry_id,
+            entryName: entry.entry_name ?? 'Unknown',
+            playerName: `${entry.player_first_name ?? ''} ${entry.player_last_name ?? ''}`.trim(),
+            historyData: history.history ?? []
+          }))
+          .catch(e => {
+            console.error(`Error fetching history for entry ${entry.entry_id}:`, e.message);
+            return { success: false, entryId: entry.entry_id };
+          })
+      );
 
-      if (!entryId) continue;
+    const entryHistories = await Promise.all(entryHistoryPromises);
 
-      try {
-        const history = await this.client.getEntryHistory(entryId);
-        const historyData = history.history ?? [];
+    // Process all fetched histories
+    for (const result of entryHistories) {
+      if (!result.success) continue;
 
-        for (const gwData of historyData) {
-          const gw = gwData.event;
-          const points = gwData.points ?? 0;
+      const { entryId, entryName, playerName, historyData } = result;
 
-          if (gw && gwDates[gw]) {
-            const monthInfo = gwDates[gw];
-            const monthKey = `${monthInfo.year}-${String(monthInfo.monthNum).padStart(2, '0')}`;
-            const monthName = `${monthInfo.month} ${monthInfo.year}`;
+      for (const gwData of historyData) {
+        const gw = gwData.event;
+        const points = gwData.points ?? 0;
 
-            if (!monthlyData[monthKey]) {
-              monthlyData[monthKey] = {
-                month_name: monthName,
-                month_key: monthKey,
-                entries: {}
-              };
-            }
+        if (gw && gwDates[gw]) {
+          const monthInfo = gwDates[gw];
+          const monthKey = `${monthInfo.year}-${String(monthInfo.monthNum).padStart(2, '0')}`;
+          const monthName = `${monthInfo.month} ${monthInfo.year}`;
 
-            if (!monthlyData[monthKey].entries[entryId]) {
-              monthlyData[monthKey].entries[entryId] = {
-                entry_id: entryId,
-                entry_name: entryName,
-                player_name: playerName,
-                total_points: 0,
-                gameweeks: []
-              };
-            }
-
-            monthlyData[monthKey].entries[entryId].total_points += points;
-            monthlyData[monthKey].entries[entryId].gameweeks.push({ gw, points });
+          if (!monthlyData[monthKey]) {
+            monthlyData[monthKey] = {
+              month_name: monthName,
+              month_key: monthKey,
+              entries: {}
+            };
           }
+
+          if (!monthlyData[monthKey].entries[entryId]) {
+            monthlyData[monthKey].entries[entryId] = {
+              entry_id: entryId,
+              entry_name: entryName,
+              player_name: playerName,
+              total_points: 0,
+              gameweeks: []
+            };
+          }
+
+          monthlyData[monthKey].entries[entryId].total_points += points;
+          monthlyData[monthKey].entries[entryId].gameweeks.push({ gw, points });
         }
-      } catch (e) {
-        console.error(`Error fetching history for entry ${entryId}:`, e.message);
       }
     }
 
@@ -160,45 +172,83 @@ export class LeagueDataProcessor {
     const currentGw = await this.client.getCurrentGameweek();
     const playersMap = await this.client.getPlayersMap();
 
-    // Cache live event data
-    const liveDataCache = {};
-
-    const getPlayerPoints = async (playerId, gw) => {
-      if (!liveDataCache[gw]) {
-        try {
-          const liveData = await this.client.getEventLive(gw);
+    // Pre-fetch all live event data in parallel (one request per gameweek)
+    const gwRange = Array.from({ length: currentGw }, (_, i) => i + 1);
+    const liveDataPromises = gwRange.map(gw =>
+      this.client.getEventLive(gw)
+        .then(liveData => {
           const elements = liveData.elements ?? {};
-
-          // Handle both list and dict formats
+          let pointsMap;
+          
           if (Array.isArray(elements)) {
-            liveDataCache[gw] = Object.fromEntries(
+            pointsMap = Object.fromEntries(
               elements.map(e => [e.id, e.stats?.total_points ?? 0])
             );
           } else {
-            liveDataCache[gw] = Object.fromEntries(
+            pointsMap = Object.fromEntries(
               Object.entries(elements).map(([k, v]) => [
                 parseInt(k),
                 v.stats?.total_points ?? 0
               ])
             );
           }
-        } catch (e) {
+          return { gw, pointsMap, success: true };
+        })
+        .catch(e => {
           console.error(`Error fetching live data for GW ${gw}:`, e.message);
-          liveDataCache[gw] = {};
-        }
-      }
-      return liveDataCache[gw][playerId] ?? 0;
+          return { gw, pointsMap: {}, success: false };
+        })
+    );
+
+    const liveDataResults = await Promise.all(liveDataPromises);
+    
+    // Build a lookup: gw -> playerId -> points
+    const liveDataCache = {};
+    for (const result of liveDataResults) {
+      liveDataCache[result.gw] = result.pointsMap;
+    }
+
+    const getPlayerPoints = (playerId, gw) => {
+      return liveDataCache[gw]?.[playerId] ?? 0;
     };
 
-    const results = [];
-
-    for (const entry of leagueEntries) {
+    // Fetch all entry events in parallel
+    // Structure: For each entry, fetch all gameweeks in parallel
+    const validEntries = leagueEntries.filter(e => e.entry_id);
+    
+    const entryPromises = validEntries.map(entry => {
       const entryId = entry.entry_id;
       const entryName = entry.entry_name ?? 'Unknown';
       const playerName = `${entry.player_first_name ?? ''} ${entry.player_last_name ?? ''}`.trim();
 
-      if (!entryId) continue;
+      // Fetch all gameweeks for this entry in parallel
+      const gwPromises = gwRange.map(gw =>
+        this.client.getEntryEvent(entryId, gw)
+          .then(eventData => ({
+            gw,
+            picks: eventData.picks ?? [],
+            success: true
+          }))
+          .catch(e => {
+            console.error(`Error fetching GW ${gw} for entry ${entryId}:`, e.message);
+            return { gw, picks: [], success: false };
+          })
+      );
 
+      return Promise.all(gwPromises).then(gwResults => ({
+        entryId,
+        entryName,
+        playerName,
+        gwResults
+      }));
+    });
+
+    const entryResults = await Promise.all(entryPromises);
+
+    // Process all the fetched data
+    const results = [];
+
+    for (const { entryId, entryName, playerName, gwResults } of entryResults) {
       const entryData = {
         entry_id: entryId,
         entry_name: entryName,
@@ -209,41 +259,37 @@ export class LeagueDataProcessor {
         worst_gw_points: 0
       };
 
-      for (let gw = 1; gw <= currentGw; gw++) {
-        try {
-          const eventData = await this.client.getEntryEvent(entryId, gw);
-          const picks = eventData.picks ?? [];
+      for (const gwResult of gwResults) {
+        if (!gwResult.success) continue;
 
-          let gwBenchPoints = 0;
-          const benchPlayers = [];
+        const { gw, picks } = gwResult;
+        let gwBenchPoints = 0;
+        const benchPlayers = [];
 
-          for (const pick of picks) {
-            const position = pick.position ?? 0;
-            // Positions 12-15 are bench
-            if (position >= 12) {
-              const playerId = pick.element;
-              const points = await getPlayerPoints(playerId, gw);
-              const playerInfo = playersMap[playerId] ?? {};
-              const playerNameDisplay = playerInfo.web_name ?? `Player ${playerId}`;
+        for (const pick of picks) {
+          const position = pick.position ?? 0;
+          // Positions 12-15 are bench
+          if (position >= 12) {
+            const playerId = pick.element;
+            const points = getPlayerPoints(playerId, gw);
+            const playerInfo = playersMap[playerId] ?? {};
+            const playerNameDisplay = playerInfo.web_name ?? `Player ${playerId}`;
 
-              gwBenchPoints += points;
-              benchPlayers.push({ name: playerNameDisplay, points });
-            }
+            gwBenchPoints += points;
+            benchPlayers.push({ name: playerNameDisplay, points });
           }
+        }
 
-          entryData.total_bench_points += gwBenchPoints;
-          entryData.gameweeks.push({
-            gw,
-            bench_points: gwBenchPoints,
-            players: benchPlayers
-          });
+        entryData.total_bench_points += gwBenchPoints;
+        entryData.gameweeks.push({
+          gw,
+          bench_points: gwBenchPoints,
+          players: benchPlayers
+        });
 
-          if (gwBenchPoints > entryData.worst_gw_points) {
-            entryData.worst_gw_points = gwBenchPoints;
-            entryData.worst_gw = gw;
-          }
-        } catch (e) {
-          console.error(`Error fetching GW ${gw} for entry ${entryId}:`, e.message);
+        if (gwBenchPoints > entryData.worst_gw_points) {
+          entryData.worst_gw_points = gwBenchPoints;
+          entryData.worst_gw = gw;
         }
       }
 

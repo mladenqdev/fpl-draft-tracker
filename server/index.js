@@ -4,6 +4,7 @@
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import rateLimit from 'express-rate-limit';
 import { config } from './config.js';
 import { FPLDraftClient } from './api-client.js';
 import { LeagueDataProcessor } from './data-processor.js';
@@ -13,6 +14,104 @@ const __dirname = path.dirname(__filename);
 const rootDir = path.join(__dirname, '..');
 
 const app = express();
+
+// ============== RATE LIMITING ==============
+// General API rate limiter - 100 requests per 15 minutes per IP
+const apiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 100,
+  message: { error: 'Too many requests, please try again later.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+// Stricter limiter for heavy endpoints (bench, predictions, monthly)
+const heavyEndpointLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 30,
+  message: { error: 'Too many requests to this endpoint, please try again later.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+// Apply general rate limiting to all API routes
+app.use('/api/', apiLimiter);
+
+// ============== INPUT VALIDATION HELPERS ==============
+/**
+ * Validates and parses a league ID
+ * @param {string} leagueId - The league ID to validate
+ * @returns {{ valid: boolean, value?: number, error?: string }}
+ */
+function validateLeagueId(leagueId) {
+  if (!leagueId || typeof leagueId !== 'string') {
+    return { valid: false, error: 'League ID is required' };
+  }
+  const parsed = parseInt(leagueId, 10);
+  if (isNaN(parsed) || parsed <= 0 || parsed > 999999999) {
+    return { valid: false, error: 'Invalid league ID format' };
+  }
+  return { valid: true, value: parsed };
+}
+
+/**
+ * Validates and parses an entry ID
+ * @param {string|number} entryId - The entry ID to validate
+ * @returns {{ valid: boolean, value?: number, error?: string }}
+ */
+function validateEntryId(entryId) {
+  const parsed = parseInt(entryId, 10);
+  if (isNaN(parsed) || parsed <= 0) {
+    return { valid: false, error: 'Invalid entry ID' };
+  }
+  return { valid: true, value: parsed };
+}
+
+/**
+ * Validates and parses a gameweek number
+ * @param {string|number} gw - The gameweek to validate
+ * @returns {{ valid: boolean, value?: number, error?: string }}
+ */
+function validateGameweek(gw) {
+  if (gw === undefined || gw === null || gw === '') {
+    return { valid: true, value: null }; // Optional parameter
+  }
+  const parsed = parseInt(gw, 10);
+  if (isNaN(parsed) || parsed < 1 || parsed > 38) {
+    return { valid: false, error: 'Gameweek must be between 1 and 38' };
+  }
+  return { valid: true, value: parsed };
+}
+
+/**
+ * Validates and parses a fixture ID
+ * @param {string|number} fixtureId - The fixture ID to validate
+ * @returns {{ valid: boolean, value?: number, error?: string }}
+ */
+function validateFixtureId(fixtureId) {
+  const parsed = parseInt(fixtureId, 10);
+  if (isNaN(parsed) || parsed <= 0) {
+    return { valid: false, error: 'Invalid fixture ID' };
+  }
+  return { valid: true, value: parsed };
+}
+
+/**
+ * Validates positive integer query parameters
+ * @param {string|number} value - The value to validate
+ * @param {number} min - Minimum allowed value
+ * @param {number} max - Maximum allowed value
+ * @param {number} defaultVal - Default value if not provided
+ * @returns {number}
+ */
+function validatePositiveInt(value, min, max, defaultVal) {
+  if (value === undefined || value === null || value === '') {
+    return defaultVal;
+  }
+  const parsed = parseInt(value, 10);
+  if (isNaN(parsed)) return defaultVal;
+  return Math.max(min, Math.min(max, parsed));
+}
 
 // Initialize client and processor
 const client = new FPLDraftClient();
@@ -36,8 +135,13 @@ app.get('/api/config', (req, res) => {
 });
 
 app.get('/api/league/:leagueId/info', async (req, res) => {
+  const validation = validateLeagueId(req.params.leagueId);
+  if (!validation.valid) {
+    return res.status(400).json({ error: validation.error });
+  }
+  
   try {
-    const info = await processor.getLeagueInfo(req.params.leagueId);
+    const info = await processor.getLeagueInfo(validation.value);
     res.json(info);
   } catch (e) {
     console.error('Error getting league info:', e.message);
@@ -46,8 +150,13 @@ app.get('/api/league/:leagueId/info', async (req, res) => {
 });
 
 app.get('/api/league/:leagueId/standings', async (req, res) => {
+  const validation = validateLeagueId(req.params.leagueId);
+  if (!validation.valid) {
+    return res.status(400).json({ error: validation.error });
+  }
+  
   try {
-    const standings = await processor.getLeagueStandings(req.params.leagueId);
+    const standings = await processor.getLeagueStandings(validation.value);
     res.json(standings);
   } catch (e) {
     console.error('Error getting standings:', e.message);
@@ -55,9 +164,15 @@ app.get('/api/league/:leagueId/standings', async (req, res) => {
   }
 });
 
-app.get('/api/league/:leagueId/monthly', async (req, res) => {
+// Monthly stats - heavy endpoint with stricter rate limit
+app.get('/api/league/:leagueId/monthly', heavyEndpointLimiter, async (req, res) => {
+  const validation = validateLeagueId(req.params.leagueId);
+  if (!validation.valid) {
+    return res.status(400).json({ error: validation.error });
+  }
+  
   try {
-    const monthly = await processor.getMonthlyPoints(req.params.leagueId);
+    const monthly = await processor.getMonthlyPoints(validation.value);
     res.json(monthly);
   } catch (e) {
     console.error('Error getting monthly stats:', e.message);
@@ -86,9 +201,13 @@ app.get('/api/deadlines', async (req, res) => {
 });
 
 app.get('/api/games/:gameweek?', async (req, res) => {
+  const validation = validateGameweek(req.params.gameweek);
+  if (!validation.valid) {
+    return res.status(400).json({ error: validation.error });
+  }
+  
   try {
-    const gw = req.params.gameweek ? parseInt(req.params.gameweek) : null;
-    const schedule = await processor.getGamesSchedule(gw);
+    const schedule = await processor.getGamesSchedule(validation.value);
     res.json(schedule);
   } catch (e) {
     console.error('Error getting games schedule:', e.message);
@@ -97,9 +216,13 @@ app.get('/api/games/:gameweek?', async (req, res) => {
 });
 
 app.get('/api/fixture/:fixtureId/stats', async (req, res) => {
+  const validation = validateFixtureId(req.params.fixtureId);
+  if (!validation.valid) {
+    return res.status(400).json({ error: validation.error });
+  }
+  
   try {
-    const fixtureId = parseInt(req.params.fixtureId);
-    const stats = await processor.getFixtureStats(fixtureId);
+    const stats = await processor.getFixtureStats(validation.value);
     if (!stats) {
       return res.status(404).json({ error: 'Fixture not found' });
     }
@@ -110,9 +233,15 @@ app.get('/api/fixture/:fixtureId/stats', async (req, res) => {
   }
 });
 
-app.get('/api/league/:leagueId/bench', async (req, res) => {
+// Bench points - heavy endpoint with stricter rate limit
+app.get('/api/league/:leagueId/bench', heavyEndpointLimiter, async (req, res) => {
+  const validation = validateLeagueId(req.params.leagueId);
+  if (!validation.valid) {
+    return res.status(400).json({ error: validation.error });
+  }
+  
   try {
-    const benchData = await processor.getBenchPoints(req.params.leagueId);
+    const benchData = await processor.getBenchPoints(validation.value);
     res.json(benchData);
   } catch (e) {
     console.error('Error getting bench stats:', e.message);
@@ -121,9 +250,10 @@ app.get('/api/league/:leagueId/bench', async (req, res) => {
 });
 
 app.get('/api/players/in-form', async (req, res) => {
+  const numGws = validatePositiveInt(req.query.gws, 1, 10, 5);
+  const topN = validatePositiveInt(req.query.top, 1, 50, 10);
+  
   try {
-    const numGws = parseInt(req.query.gws) || 5;
-    const topN = parseInt(req.query.top) || 10;
     const data = await processor.getInFormPlayers(numGws, topN);
     res.json(data);
   } catch (e) {
@@ -133,8 +263,9 @@ app.get('/api/players/in-form', async (req, res) => {
 });
 
 app.get('/api/fixtures/difficulty', async (req, res) => {
+  const numGws = validatePositiveInt(req.query.gws, 1, 10, 3);
+  
   try {
-    const numGws = parseInt(req.query.gws) || 3;
     const data = await processor.getFixtureDifficulty(numGws);
     res.json(data);
   } catch (e) {
@@ -143,9 +274,15 @@ app.get('/api/fixtures/difficulty', async (req, res) => {
   }
 });
 
-app.get('/api/league/:leagueId/predictions', async (req, res) => {
+// Predictions - heavy endpoint with stricter rate limit
+app.get('/api/league/:leagueId/predictions', heavyEndpointLimiter, async (req, res) => {
+  const validation = validateLeagueId(req.params.leagueId);
+  if (!validation.valid) {
+    return res.status(400).json({ error: validation.error });
+  }
+  
   try {
-    const data = await processor.getPredictions(req.params.leagueId);
+    const data = await processor.getPredictions(validation.value);
     res.json(data);
   } catch (e) {
     console.error('Error getting predictions:', e.message);
@@ -154,15 +291,23 @@ app.get('/api/league/:leagueId/predictions', async (req, res) => {
 });
 
 app.get('/api/players/expected-points', async (req, res) => {
+  const filterAvailable = req.query.filter_available === 'true';
+  let leagueIdValue = null;
+  
+  if (req.query.league_id) {
+    const validation = validateLeagueId(req.query.league_id);
+    if (!validation.valid) {
+      return res.status(400).json({ error: validation.error });
+    }
+    leagueIdValue = validation.value;
+  }
+  
   try {
-    const leagueId = req.query.league_id;
-    const filterAvailable = req.query.filter_available === 'true';
-    
     let players = await client.getAllPlayersEp();
     const currentGw = await client.getCurrentGameweek();
     
-    if (filterAvailable && leagueId) {
-      const ownedPlayerIds = await client.getOwnedPlayersInLeague(leagueId);
+    if (filterAvailable && leagueIdValue) {
+      const ownedPlayerIds = await client.getOwnedPlayersInLeague(leagueIdValue);
       players = players.filter(p => !ownedPlayerIds.has(p.id));
     }
     
@@ -179,8 +324,18 @@ app.get('/api/players/expected-points', async (req, res) => {
 
 // Live updates endpoint
 app.get('/api/league/:leagueId/live/:entryId', async (req, res) => {
+  const leagueValidation = validateLeagueId(req.params.leagueId);
+  if (!leagueValidation.valid) {
+    return res.status(400).json({ error: leagueValidation.error });
+  }
+  
+  const entryValidation = validateEntryId(req.params.entryId);
+  if (!entryValidation.valid) {
+    return res.status(400).json({ error: entryValidation.error });
+  }
+  
   try {
-    const data = await processor.getLiveTeam(req.params.leagueId, parseInt(req.params.entryId));
+    const data = await processor.getLiveTeam(leagueValidation.value, entryValidation.value);
     res.json(data);
   } catch (e) {
     console.error('Error getting live data:', e.message);
@@ -188,10 +343,15 @@ app.get('/api/league/:leagueId/live/:entryId', async (req, res) => {
   }
 });
 
-// Debug endpoints
+// Debug endpoints (only validate, no heavy rate limiting for dev use)
 app.get('/api/debug/event/:eventId/live', async (req, res) => {
+  const validation = validateGameweek(req.params.eventId);
+  if (!validation.valid || validation.value === null) {
+    return res.status(400).json({ error: 'Invalid event ID (must be 1-38)' });
+  }
+  
   try {
-    const data = await client.getEventLive(parseInt(req.params.eventId));
+    const data = await client.getEventLive(validation.value);
     res.json(data);
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -208,11 +368,18 @@ app.get('/api/debug/fixtures', async (req, res) => {
 });
 
 app.get('/api/debug/entry/:entryId/event/:eventId', async (req, res) => {
+  const entryValidation = validateEntryId(req.params.entryId);
+  if (!entryValidation.valid) {
+    return res.status(400).json({ error: entryValidation.error });
+  }
+  
+  const eventValidation = validateGameweek(req.params.eventId);
+  if (!eventValidation.valid || eventValidation.value === null) {
+    return res.status(400).json({ error: 'Invalid event ID (must be 1-38)' });
+  }
+  
   try {
-    const data = await client.getEntryEvent(
-      parseInt(req.params.entryId),
-      parseInt(req.params.eventId)
-    );
+    const data = await client.getEntryEvent(entryValidation.value, eventValidation.value);
     const picks = data.picks ?? [];
     data._debug = {
       total_picks: picks.length,
