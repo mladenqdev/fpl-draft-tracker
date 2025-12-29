@@ -16,8 +16,8 @@ class FPLDraftApp {
     this.fixturesDataLoaded = false;
     this.predictionsData = null;
     this.predictionsDataLoaded = false;
+    this.playerEpDataCache = {};
     this.playerEpData = null;
-    this.playerEpDataLoaded = false;
     this.playerEpFilter = "available";
 
     // Games tab state
@@ -538,9 +538,9 @@ class FPLDraftApp {
       this.renderStandings();
       this.renderMonthly();
 
-      // Reload player EP data if available filter is selected
-      if (this.playerEpFilter === "available" && this.playerEpDataLoaded) {
-        this.playerEpDataLoaded = false;
+      // Clear available players cache when league changes
+      if (this.playerEpFilter === "available") {
+        delete this.playerEpDataCache[`available_${this.leagueId}`];
       }
 
       // Load data for current tab if needed (for URL restoration)
@@ -558,7 +558,7 @@ class FPLDraftApp {
       this.loadGamesData();
     }
     if (this.currentTab === "stats") {
-      if (this.currentStatsSubTab === "playerep" && !this.playerEpDataLoaded) {
+      if (this.currentStatsSubTab === "playerep") {
         this.loadPlayerEpData();
       }
       if (this.currentStatsSubTab === "teamep" && !this.predictionsDataLoaded) {
@@ -1170,7 +1170,7 @@ class FPLDraftApp {
     }
 
     // Lazy load player EP data when stats tab is selected
-    if (tabName === "stats" && !this.playerEpDataLoaded) {
+    if (tabName === "stats") {
       this.loadPlayerEpData();
     }
 
@@ -1228,7 +1228,7 @@ class FPLDraftApp {
     }
 
     // Load data when switching to sub-tabs
-    if (subTabName === "playerep" && !this.playerEpDataLoaded) {
+    if (subTabName === "playerep") {
       this.loadPlayerEpData();
     }
     if (
@@ -1249,8 +1249,19 @@ class FPLDraftApp {
     }
   }
 
-  async loadPlayerEpData(forceReload = false) {
-    if (this.playerEpDataLoaded && !forceReload) return;
+  async loadPlayerEpData() {
+    const cacheKey =
+      this.playerEpFilter === "available"
+        ? `available_${this.leagueId}`
+        : "all";
+
+    if (this.playerEpDataCache[cacheKey]) {
+      this.playerEpData = this.playerEpDataCache[cacheKey];
+      this.epNextGw.textContent = this.playerEpData.next_gw;
+      const currentSearch = this.playerSearch.value;
+      this.renderPlayerEp(currentSearch);
+      return;
+    }
 
     const filterAvailable = this.playerEpFilter === "available";
     if (filterAvailable && !this.leagueId) {
@@ -1278,7 +1289,7 @@ class FPLDraftApp {
       if (!response.ok) throw new Error("API returned " + response.status);
 
       this.playerEpData = await response.json();
-      this.playerEpDataLoaded = true;
+      this.playerEpDataCache[cacheKey] = this.playerEpData;
       this.epNextGw.textContent = this.playerEpData.next_gw;
       const currentSearch = this.playerSearch.value;
       this.renderPlayerEp(currentSearch);
@@ -1305,8 +1316,7 @@ class FPLDraftApp {
       return;
     }
 
-    this.playerEpDataLoaded = false;
-    this.loadPlayerEpData(true);
+    this.loadPlayerEpData();
   }
 
   async loadTeamPredictionsData() {
@@ -1364,14 +1374,8 @@ class FPLDraftApp {
       return;
     }
 
-    const filterLabel = this.playerEpFilter === "available" ? "Available " : "";
-    const title = query
-      ? `Results for "${this.escapeHtml(searchQuery)}"`
-      : `Top 5 ${filterLabel}Expected Points`;
-
     this.playerEpResults.innerHTML = `
       <div class="player-ep-list">
-        <div class="ep-list-header">${title}</div>
         ${players
           .map((p, idx) => this.renderPlayerEpRow(p, query ? null : idx + 1))
           .join("")}
@@ -1408,7 +1412,7 @@ class FPLDraftApp {
   }
 
   handlePlayerSearch(query) {
-    if (!this.playerEpDataLoaded) return;
+    if (!this.playerEpData) return;
     this.renderPlayerEp(query);
   }
 
