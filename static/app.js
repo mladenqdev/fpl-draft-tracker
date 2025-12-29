@@ -1428,10 +1428,9 @@ class FPLDraftApp {
 
     this.predictionsContainer.innerHTML = `
       <div class="predictions-summary">
-        <p class="predictions-info">Predicted points for GW ${nextGw}</p>
-        <p class="predictions-note">⚠️ Based on last known lineup (GW ${
-          this.predictionsData.current_gw
-        })</p>
+        <p class="predictions-info">Predicted points for GW ${nextGw} (based on GW ${
+      this.predictionsData.current_gw
+    } lineup)</p>
       </div>
       <div class="table-container">
         <table class="predictions-table">
