@@ -140,10 +140,28 @@ The app will start at `http://localhost:5050`
 3. The URL will look like: `https://draft.premierleague.com/league/12345/standings`
 4. Your League ID is `12345`
 
+## Performance & Caching
+
+The app implements intelligent caching to reduce load on FPL's API and improve response times:
+
+- **Static Data** (24 hours): Player info, team data, gameweek schedule
+- **League Data** (1 hour): Standings, league info
+- **Live Data** (30 seconds): Live scores, fixture stats during matches
+- **Expected Points** (3 hours): Player expected points, team predictions
+- **Heavy Computations** (1-6 hours): Bench analysis, monthly stats
+
+**Monitor cache performance:**
+
+- Visit `http://localhost:5050/api/cache/stats` to see hit rate and cache keys
+
+This means multiple users can use the app simultaneously without overwhelming FPL's API!
+
 ## API Endpoints
 
 | Endpoint                              | Description                                 |
 | ------------------------------------- | ------------------------------------------- |
+| `GET /api/config`                     | Get app configuration                       |
+| `GET /api/cache/stats`                | Get cache statistics (hits, misses, keys)   |
 | `GET /api/league/<id>/info`           | Get league name and basic info              |
 | `GET /api/league/<id>/standings`      | Get current standings                       |
 | `GET /api/league/<id>/monthly`        | Get monthly points breakdown                |

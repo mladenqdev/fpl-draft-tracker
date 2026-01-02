@@ -8,6 +8,7 @@ import rateLimit from 'express-rate-limit';
 import { config } from './config.js';
 import { FPLDraftClient } from './api-client.js';
 import { LeagueDataProcessor } from './data-processor.js';
+import { cache, CACHE_TTL } from './cache.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -134,6 +135,11 @@ app.get('/api/config', (req, res) => {
   });
 });
 
+// Cache stats endpoint (useful for monitoring)
+app.get('/api/cache/stats', (req, res) => {
+  res.json(cache.getStats());
+});
+
 app.get('/api/league/:leagueId/info', async (req, res) => {
   const validation = validateLeagueId(req.params.leagueId);
   if (!validation.valid) {
@@ -172,7 +178,11 @@ app.get('/api/league/:leagueId/monthly', heavyEndpointLimiter, async (req, res) 
   }
   
   try {
-    const monthly = await processor.getMonthlyPoints(validation.value);
+    const monthly = await cache.wrap(
+      `league:${validation.value}:monthly`,
+      () => processor.getMonthlyPoints(validation.value),
+      CACHE_TTL.MONTHLY_STATS
+    );
     res.json(monthly);
   } catch (e) {
     console.error('Error getting monthly stats:', e.message);
@@ -241,7 +251,11 @@ app.get('/api/league/:leagueId/bench', heavyEndpointLimiter, async (req, res) =>
   }
   
   try {
-    const benchData = await processor.getBenchPoints(validation.value);
+    const benchData = await cache.wrap(
+      `league:${validation.value}:bench`,
+      () => processor.getBenchPoints(validation.value),
+      CACHE_TTL.BENCH_POINTS
+    );
     res.json(benchData);
   } catch (e) {
     console.error('Error getting bench stats:', e.message);
@@ -282,7 +296,11 @@ app.get('/api/league/:leagueId/predictions', heavyEndpointLimiter, async (req, r
   }
   
   try {
-    const data = await processor.getPredictions(validation.value);
+    const data = await cache.wrap(
+      `league:${validation.value}:predictions`,
+      () => processor.getPredictions(validation.value),
+      CACHE_TTL.PREDICTIONS
+    );
     res.json(data);
   } catch (e) {
     console.error('Error getting predictions:', e.message);
@@ -303,19 +321,32 @@ app.get('/api/players/expected-points', async (req, res) => {
   }
   
   try {
-    let players = await client.getAllPlayersEp();
-    const currentGw = await client.getCurrentGameweek();
+    // Create cache key based on filter parameters
+    const cacheKey = filterAvailable && leagueIdValue
+      ? `players:ep:available:${leagueIdValue}`
+      : 'players:ep:all';
     
-    if (filterAvailable && leagueIdValue) {
-      const ownedPlayerIds = await client.getOwnedPlayersInLeague(leagueIdValue);
-      players = players.filter(p => !ownedPlayerIds.has(p.id));
-    }
+    const result = await cache.wrap(
+      cacheKey,
+      async () => {
+        let players = await client.getAllPlayersEp();
+        const currentGw = await client.getCurrentGameweek();
+        
+        if (filterAvailable && leagueIdValue) {
+          const ownedPlayerIds = await client.getOwnedPlayersInLeague(leagueIdValue);
+          players = players.filter(p => !ownedPlayerIds.has(p.id));
+        }
+        
+        return {
+          current_gw: currentGw,
+          next_gw: currentGw + 1,
+          players
+        };
+      },
+      CACHE_TTL.PLAYER_EP
+    );
     
-    res.json({
-      current_gw: currentGw,
-      next_gw: currentGw + 1,
-      players
-    });
+    res.json(result);
   } catch (e) {
     console.error('Error getting expected points:', e.message);
     res.status(500).json({ error: e.message });

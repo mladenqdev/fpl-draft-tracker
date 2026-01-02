@@ -1,0 +1,146 @@
+/**
+ * Cache Manager
+ * Handles caching of API responses to reduce load on FPL API
+ */
+import NodeCache from 'node-cache';
+
+/**
+ * Cache TTL (Time To Live) in seconds for different data types
+ */
+const CACHE_TTL = {
+  // Static data that rarely changes
+  BOOTSTRAP: 86400,       // 24 hours - player/team info (rarely changes)
+  GAMEWEEK_DATES: 86400,  // 24 hours - gameweek schedule (never changes)
+  
+  // League data
+  LEAGUE_DETAILS: 3600,   // 1 hour - league standings (changes weekly)
+  
+  // Live/dynamic data
+  LIVE_DATA: 30,          // 30 seconds - live scores during games (FPL updates every 30s)
+  FIXTURE_STATS: 30,      // 30 seconds - individual fixture stats
+  
+  // Expected points
+  PLAYER_EP: 10800,       // 3 hours - expected points (updated weekly)
+  
+  // Heavy computations
+  BENCH_POINTS: 21600,    // 6 hours - bench analysis (expensive, changes weekly)
+  PREDICTIONS: 10800,     // 3 hours - team predictions (based on weekly EP data)
+  MONTHLY_STATS: 3600,    // 1 hour - monthly breakdown (historical data)
+};
+
+class CacheManager {
+  constructor() {
+    // Create cache instance with default TTL check period
+    this.cache = new NodeCache({
+      stdTTL: 300,           // Default TTL: 5 minutes
+      checkperiod: 60,       // Check for expired keys every 60 seconds
+      useClones: false,      // Don't clone data (faster, but be careful with mutations)
+    });
+
+    // Track cache stats
+    this.stats = {
+      hits: 0,
+      misses: 0,
+      sets: 0,
+    };
+  }
+
+  /**
+   * Get a value from cache
+   * @param {string} key - Cache key
+   * @returns {any|undefined} Cached value or undefined if not found/expired
+   */
+  get(key) {
+    const value = this.cache.get(key);
+    if (value !== undefined) {
+      this.stats.hits++;
+    } else {
+      this.stats.misses++;
+    }
+    return value;
+  }
+
+  /**
+   * Set a value in cache
+   * @param {string} key - Cache key
+   * @param {any} value - Value to cache
+   * @param {number} ttl - Time to live in seconds (optional)
+   * @returns {boolean} Success status
+   */
+  set(key, value, ttl) {
+    this.stats.sets++;
+    return this.cache.set(key, value, ttl);
+  }
+
+  /**
+   * Delete a specific key from cache
+   * @param {string} key - Cache key to delete
+   * @returns {number} Number of deleted entries
+   */
+  del(key) {
+    return this.cache.del(key);
+  }
+
+  /**
+   * Delete all keys matching a pattern
+   * @param {string} pattern - Pattern to match (e.g., 'league:12345:*')
+   */
+  delPattern(pattern) {
+    const keys = this.cache.keys();
+    const regex = new RegExp(pattern.replace('*', '.*'));
+    const matchingKeys = keys.filter(key => regex.test(key));
+    if (matchingKeys.length > 0) {
+      this.cache.del(matchingKeys);
+    }
+  }
+
+  /**
+   * Clear all cache
+   */
+  flush() {
+    this.cache.flushAll();
+  }
+
+  /**
+   * Get cache statistics
+   * @returns {object} Cache stats
+   */
+  getStats() {
+    const keys = this.cache.keys();
+    const hitRate = this.stats.hits + this.stats.misses > 0
+      ? (this.stats.hits / (this.stats.hits + this.stats.misses) * 100).toFixed(2)
+      : 0;
+
+    return {
+      ...this.stats,
+      hitRate: `${hitRate}%`,
+      keys: keys.length,
+      keyList: keys,
+    };
+  }
+
+  /**
+   * Wrap an async function with caching
+   * @param {string} key - Cache key
+   * @param {Function} fn - Async function to execute if cache miss
+   * @param {number} ttl - Time to live in seconds
+   * @returns {Promise<any>} Cached or fresh data
+   */
+  async wrap(key, fn, ttl) {
+    // Check cache first
+    const cached = this.get(key);
+    if (cached !== undefined) {
+      return cached;
+    }
+
+    // Cache miss - execute function
+    const result = await fn();
+    this.set(key, result, ttl);
+    return result;
+  }
+}
+
+// Export singleton instance
+export const cache = new CacheManager();
+export { CACHE_TTL };
+

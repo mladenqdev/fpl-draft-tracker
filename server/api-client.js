@@ -4,6 +4,7 @@
  */
 import axios from "axios";
 import { config } from "./config.js";
+import { cache, CACHE_TTL } from "./cache.js";
 
 export class FPLDraftClient {
   constructor() {
@@ -17,27 +18,32 @@ export class FPLDraftClient {
         Accept: "application/json",
       },
     });
-
-    // Cache for bootstrap data
-    this._bootstrapData = null;
-    this._gameweekDates = null;
   }
 
   async getBootstrapStatic() {
-    if (!this._bootstrapData) {
-      const response = await this.client.get(
-        `${this.baseUrl}/bootstrap-static`
-      );
-      this._bootstrapData = response.data;
-    }
-    return this._bootstrapData;
+    return cache.wrap(
+      'bootstrap:static',
+      async () => {
+        const response = await this.client.get(
+          `${this.baseUrl}/bootstrap-static`
+        );
+        return response.data;
+      },
+      CACHE_TTL.BOOTSTRAP
+    );
   }
 
   async getLeagueDetails(leagueId) {
-    const response = await this.client.get(
-      `${this.baseUrl}/league/${leagueId}/details`
+    return cache.wrap(
+      `league:${leagueId}:details`,
+      async () => {
+        const response = await this.client.get(
+          `${this.baseUrl}/league/${leagueId}/details`
+        );
+        return response.data;
+      },
+      CACHE_TTL.LEAGUE_DETAILS
     );
-    return response.data;
   }
 
   async getEntryEvent(entryId, eventId) {
@@ -55,8 +61,14 @@ export class FPLDraftClient {
   }
 
   async getGame() {
-    const response = await this.client.get(`${this.baseUrl}/game`);
-    return response.data;
+    return cache.wrap(
+      'game:current',
+      async () => {
+        const response = await this.client.get(`${this.baseUrl}/game`);
+        return response.data;
+      },
+      CACHE_TTL.GAMEWEEK_DATES
+    );
   }
 
   async getCurrentGameweek() {
@@ -88,38 +100,42 @@ export class FPLDraftClient {
   }
 
   async getGameweekDates() {
-    if (this._gameweekDates) return this._gameweekDates;
+    return cache.wrap(
+      'gameweek:dates',
+      async () => {
+        const bootstrap = await this.getBootstrapStatic();
+        const eventsContainer = bootstrap.events ?? {};
 
-    const bootstrap = await this.getBootstrapStatic();
-    const eventsContainer = bootstrap.events ?? {};
+        // Events can be a dict with 'data' or a list
+        const events = Array.isArray(eventsContainer)
+          ? eventsContainer
+          : eventsContainer.data ?? [];
 
-    // Events can be a dict with 'data' or a list
-    const events = Array.isArray(eventsContainer)
-      ? eventsContainer
-      : eventsContainer.data ?? [];
+        const gameweekDates = {};
 
-    this._gameweekDates = {};
+        for (const event of events) {
+          const gwId = event.id;
+          const deadline = event.deadline_time;
 
-    for (const event of events) {
-      const gwId = event.id;
-      const deadline = event.deadline_time;
-
-      if (gwId && deadline) {
-        try {
-          const dt = new Date(deadline);
-          this._gameweekDates[gwId] = {
-            month: dt.toLocaleString("en-US", { month: "long" }),
-            monthNum: dt.getMonth() + 1,
-            year: dt.getFullYear(),
-            date: dt,
-          };
-        } catch (e) {
-          // Skip invalid dates
+          if (gwId && deadline) {
+            try {
+              const dt = new Date(deadline);
+              gameweekDates[gwId] = {
+                month: dt.toLocaleString("en-US", { month: "long" }),
+                monthNum: dt.getMonth() + 1,
+                year: dt.getFullYear(),
+                date: dt,
+              };
+            } catch (e) {
+              // Skip invalid dates
+            }
+          }
         }
-      }
-    }
 
-    return this._gameweekDates;
+        return gameweekDates;
+      },
+      CACHE_TTL.GAMEWEEK_DATES
+    );
   }
 
   async getPlayersMap() {
@@ -135,38 +151,52 @@ export class FPLDraftClient {
   }
 
   async getEventLive(eventId) {
-    const response = await this.client.get(
-      `${this.baseUrl}/event/${eventId}/live`
+    return cache.wrap(
+      `event:${eventId}:live`,
+      async () => {
+        const response = await this.client.get(
+          `${this.baseUrl}/event/${eventId}/live`
+        );
+        return response.data;
+      },
+      CACHE_TTL.LIVE_DATA
     );
-    return response.data;
   }
 
   async getFixtures() {
     // Fixtures endpoint is only on the main FPL API
-    const response = await this.client.get(`${this.fplUrl}/fixtures/`);
-    return response.data;
-  }
-
-  async getFixture(fixtureId) {
-    // Get a specific fixture with fresh data
-    const response = await this.client.get(
-      `${this.fplUrl}/fixtures/?event=${fixtureId}`
+    return cache.wrap(
+      'fixtures:all',
+      async () => {
+        const response = await this.client.get(`${this.fplUrl}/fixtures/`);
+        return response.data;
+      },
+      CACHE_TTL.LIVE_DATA
     );
-    // The API returns an array, find the specific fixture
-    const fixtures = response.data;
-    return fixtures.find((f) => f.id === fixtureId) || null;
   }
 
   async getFixtureStats(fixtureId) {
     // Fetch all fixtures and find the one we need (API doesn't have single fixture endpoint)
-    const response = await this.client.get(`${this.fplUrl}/fixtures/`);
-    const fixture = response.data.find((f) => f.id === fixtureId);
-    return fixture || null;
+    return cache.wrap(
+      `fixture:${fixtureId}:stats`,
+      async () => {
+        const response = await this.client.get(`${this.fplUrl}/fixtures/`);
+        const fixture = response.data.find((f) => f.id === fixtureId);
+        return fixture || null;
+      },
+      CACHE_TTL.FIXTURE_STATS
+    );
   }
 
   async getFplBootstrap() {
-    const response = await this.client.get(`${this.fplUrl}/bootstrap-static/`);
-    return response.data;
+    return cache.wrap(
+      'fpl:bootstrap',
+      async () => {
+        const response = await this.client.get(`${this.fplUrl}/bootstrap-static/`);
+        return response.data;
+      },
+      CACHE_TTL.BOOTSTRAP
+    );
   }
 
   async getFplPlayersMap() {
