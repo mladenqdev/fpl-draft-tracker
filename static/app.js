@@ -823,13 +823,14 @@ class FPLDraftApp {
     if (!existingScore) return;
 
     // Update the score with fresh data
-    const isLive = data.started && !data.finished;
+    const isLive =
+      data.started && !(data.finished_provisional || data.finished);
     const scoreHtml = `
-      <div class="score ${isLive ? "live" : ""}">
-        <div class="score-num">${data.home_score ?? 0}</div>
-        <div class="score-sep"></div>
-        <div class="score-num">${data.away_score ?? 0}</div>
-      </div>
+      <span class="score ${isLive ? "live" : ""}">
+        <span class="score-num">${data.home_score ?? 0}</span>
+        <span class="score-sep"></span>
+        <span class="score-num">${data.away_score ?? 0}</span>
+      </span>
     `;
 
     scoreElement.innerHTML = scoreHtml;
