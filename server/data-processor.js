@@ -15,7 +15,7 @@ export class LeagueDataProcessor {
     const leagueEntries = leagueData.league_entries ?? [];
 
     // Create entry lookup
-    const entryLookup = Object.fromEntries(leagueEntries.map(e => [e.id, e]));
+    const entryLookup = Object.fromEntries(leagueEntries.map((e) => [e.id, e]));
 
     const processed = standings.map((standing, idx) => {
       const entryId = standing.league_entry;
@@ -25,24 +25,26 @@ export class LeagueDataProcessor {
       const currentRank = standing.rank ?? idx + 1;
 
       let movement;
-      if (lastRank > currentRank) movement = 'up';
-      else if (lastRank < currentRank) movement = 'down';
-      else movement = 'same';
+      if (lastRank > currentRank) movement = "up";
+      else if (lastRank < currentRank) movement = "down";
+      else movement = "same";
 
       return {
         rank: currentRank,
         movement,
         entry_id: entryInfo.entry_id ?? entryId,
-        entry_name: entryInfo.entry_name ?? 'Unknown',
-        player_name: `${entryInfo.player_first_name ?? ''} ${entryInfo.player_last_name ?? ''}`.trim(),
-        short_name: entryInfo.short_name ?? '',
+        entry_name: entryInfo.entry_name ?? "Unknown",
+        player_name: `${entryInfo.player_first_name ?? ""} ${
+          entryInfo.player_last_name ?? ""
+        }`.trim(),
+        short_name: entryInfo.short_name ?? "",
         gw_points: standing.event_total ?? 0,
         total_points: standing.total ?? 0,
         matches_won: standing.matches_won ?? 0,
         matches_drawn: standing.matches_drawn ?? 0,
         matches_lost: standing.matches_lost ?? 0,
         points_for: standing.points_for ?? 0,
-        points_against: standing.points_against ?? 0
+        points_against: standing.points_against ?? 0,
       };
     });
 
@@ -61,8 +63,8 @@ export class LeagueDataProcessor {
 
     for (const [gwIdStr, info] of Object.entries(gwDates)) {
       const gwId = parseInt(gwIdStr);
-      const monthKey = `${info.year}-${String(info.monthNum).padStart(2, '0')}`;
-      
+      const monthKey = `${info.year}-${String(info.monthNum).padStart(2, "0")}`;
+
       monthGwTotals[monthKey] = (monthGwTotals[monthKey] ?? 0) + 1;
       if (gwId <= currentGw) {
         monthGwPlayed[monthKey] = (monthGwPlayed[monthKey] ?? 0) + 1;
@@ -74,18 +76,24 @@ export class LeagueDataProcessor {
 
     // Fetch all entry histories in parallel for better performance
     const entryHistoryPromises = leagueEntries
-      .filter(entry => entry.entry_id)
-      .map(entry => 
-        this.client.getEntryHistory(entry.entry_id)
-          .then(history => ({
+      .filter((entry) => entry.entry_id)
+      .map((entry) =>
+        this.client
+          .getEntryHistory(entry.entry_id)
+          .then((history) => ({
             success: true,
             entryId: entry.entry_id,
-            entryName: entry.entry_name ?? 'Unknown',
-            playerName: `${entry.player_first_name ?? ''} ${entry.player_last_name ?? ''}`.trim(),
-            historyData: history.history ?? []
+            entryName: entry.entry_name ?? "Unknown",
+            playerName: `${entry.player_first_name ?? ""} ${
+              entry.player_last_name ?? ""
+            }`.trim(),
+            historyData: history.history ?? [],
           }))
-          .catch(e => {
-            console.error(`Error fetching history for entry ${entry.entry_id}:`, e.message);
+          .catch((e) => {
+            console.error(
+              `Error fetching history for entry ${entry.entry_id}:`,
+              e.message
+            );
             return { success: false, entryId: entry.entry_id };
           })
       );
@@ -104,14 +112,16 @@ export class LeagueDataProcessor {
 
         if (gw && gwDates[gw]) {
           const monthInfo = gwDates[gw];
-          const monthKey = `${monthInfo.year}-${String(monthInfo.monthNum).padStart(2, '0')}`;
+          const monthKey = `${monthInfo.year}-${String(
+            monthInfo.monthNum
+          ).padStart(2, "0")}`;
           const monthName = `${monthInfo.month} ${monthInfo.year}`;
 
           if (!monthlyData[monthKey]) {
             monthlyData[monthKey] = {
               month_name: monthName,
               month_key: monthKey,
-              entries: {}
+              entries: {},
             };
           }
 
@@ -121,7 +131,7 @@ export class LeagueDataProcessor {
               entry_name: entryName,
               player_name: playerName,
               total_points: 0,
-              gameweeks: []
+              gameweeks: [],
             };
           }
 
@@ -134,10 +144,12 @@ export class LeagueDataProcessor {
     // Process and sort monthly data
     const result = Object.keys(monthlyData)
       .sort()
-      .map(monthKey => {
+      .map((monthKey) => {
         const monthInfo = monthlyData[monthKey];
         const entriesList = Object.values(monthInfo.entries);
-        const entriesSorted = entriesList.sort((a, b) => b.total_points - a.total_points);
+        const entriesSorted = entriesList.sort(
+          (a, b) => b.total_points - a.total_points
+        );
 
         // Add rank
         entriesSorted.forEach((entry, idx) => {
@@ -150,7 +162,7 @@ export class LeagueDataProcessor {
           entries: entriesSorted,
           winner: entriesSorted[0] ?? null,
           total_gws: monthGwTotals[monthKey] ?? 0,
-          played_gws: monthGwPlayed[monthKey] ?? 0
+          played_gws: monthGwPlayed[monthKey] ?? 0,
         };
       });
 
@@ -161,8 +173,8 @@ export class LeagueDataProcessor {
     const leagueData = await this.client.getLeagueDetails(leagueId);
     const leagueInfo = leagueData.league ?? {};
     return {
-      name: leagueInfo.name ?? 'Unknown League',
-      id: leagueId
+      name: leagueInfo.name ?? "Unknown League",
+      id: leagueId,
     };
   }
 
@@ -174,34 +186,35 @@ export class LeagueDataProcessor {
 
     // Pre-fetch all live event data in parallel (one request per gameweek)
     const gwRange = Array.from({ length: currentGw }, (_, i) => i + 1);
-    const liveDataPromises = gwRange.map(gw =>
-      this.client.getEventLive(gw)
-        .then(liveData => {
+    const liveDataPromises = gwRange.map((gw) =>
+      this.client
+        .getEventLive(gw)
+        .then((liveData) => {
           const elements = liveData.elements ?? {};
           let pointsMap;
-          
+
           if (Array.isArray(elements)) {
             pointsMap = Object.fromEntries(
-              elements.map(e => [e.id, e.stats?.total_points ?? 0])
+              elements.map((e) => [e.id, e.stats?.total_points ?? 0])
             );
           } else {
             pointsMap = Object.fromEntries(
               Object.entries(elements).map(([k, v]) => [
                 parseInt(k),
-                v.stats?.total_points ?? 0
+                v.stats?.total_points ?? 0,
               ])
             );
           }
           return { gw, pointsMap, success: true };
         })
-        .catch(e => {
+        .catch((e) => {
           console.error(`Error fetching live data for GW ${gw}:`, e.message);
           return { gw, pointsMap: {}, success: false };
         })
     );
 
     const liveDataResults = await Promise.all(liveDataPromises);
-    
+
     // Build a lookup: gw -> playerId -> points
     const liveDataCache = {};
     for (const result of liveDataResults) {
@@ -214,32 +227,38 @@ export class LeagueDataProcessor {
 
     // Fetch all entry events in parallel
     // Structure: For each entry, fetch all gameweeks in parallel
-    const validEntries = leagueEntries.filter(e => e.entry_id);
-    
-    const entryPromises = validEntries.map(entry => {
+    const validEntries = leagueEntries.filter((e) => e.entry_id);
+
+    const entryPromises = validEntries.map((entry) => {
       const entryId = entry.entry_id;
-      const entryName = entry.entry_name ?? 'Unknown';
-      const playerName = `${entry.player_first_name ?? ''} ${entry.player_last_name ?? ''}`.trim();
+      const entryName = entry.entry_name ?? "Unknown";
+      const playerName = `${entry.player_first_name ?? ""} ${
+        entry.player_last_name ?? ""
+      }`.trim();
 
       // Fetch all gameweeks for this entry in parallel
-      const gwPromises = gwRange.map(gw =>
-        this.client.getEntryEvent(entryId, gw)
-          .then(eventData => ({
+      const gwPromises = gwRange.map((gw) =>
+        this.client
+          .getEntryEvent(entryId, gw)
+          .then((eventData) => ({
             gw,
             picks: eventData.picks ?? [],
-            success: true
+            success: true,
           }))
-          .catch(e => {
-            console.error(`Error fetching GW ${gw} for entry ${entryId}:`, e.message);
+          .catch((e) => {
+            console.error(
+              `Error fetching GW ${gw} for entry ${entryId}:`,
+              e.message
+            );
             return { gw, picks: [], success: false };
           })
       );
 
-      return Promise.all(gwPromises).then(gwResults => ({
+      return Promise.all(gwPromises).then((gwResults) => ({
         entryId,
         entryName,
         playerName,
-        gwResults
+        gwResults,
       }));
     });
 
@@ -256,7 +275,7 @@ export class LeagueDataProcessor {
         total_bench_points: 0,
         gameweeks: [],
         worst_gw: null,
-        worst_gw_points: 0
+        worst_gw_points: 0,
       };
 
       for (const gwResult of gwResults) {
@@ -273,7 +292,8 @@ export class LeagueDataProcessor {
             const playerId = pick.element;
             const points = getPlayerPoints(playerId, gw);
             const playerInfo = playersMap[playerId] ?? {};
-            const playerNameDisplay = playerInfo.web_name ?? `Player ${playerId}`;
+            const playerNameDisplay =
+              playerInfo.web_name ?? `Player ${playerId}`;
 
             gwBenchPoints += points;
             benchPlayers.push({ name: playerNameDisplay, points });
@@ -284,7 +304,7 @@ export class LeagueDataProcessor {
         entryData.gameweeks.push({
           gw,
           bench_points: gwBenchPoints,
-          players: benchPlayers
+          players: benchPlayers,
         });
 
         if (gwBenchPoints > entryData.worst_gw_points) {
@@ -295,9 +315,10 @@ export class LeagueDataProcessor {
 
       // Calculate average
       const playedGws = entryData.gameweeks.length;
-      entryData.avg_bench_points = playedGws > 0
-        ? Math.round((entryData.total_bench_points / playedGws) * 10) / 10
-        : 0;
+      entryData.avg_bench_points =
+        playedGws > 0
+          ? Math.round((entryData.total_bench_points / playedGws) * 10) / 10
+          : 0;
 
       results.push(entryData);
     }
@@ -312,7 +333,7 @@ export class LeagueDataProcessor {
 
     return {
       current_gw: currentGw,
-      entries: results
+      entries: results,
     };
   }
 
@@ -323,7 +344,10 @@ export class LeagueDataProcessor {
 
     // Determine GW range
     const startGw = Math.max(1, currentGw - numGws + 1);
-    const gwRange = Array.from({ length: currentGw - startGw + 1 }, (_, i) => startGw + i);
+    const gwRange = Array.from(
+      { length: currentGw - startGw + 1 },
+      (_, i) => startGw + i
+    );
 
     // Collect points for each player
     const playerPoints = {};
@@ -355,19 +379,21 @@ export class LeagueDataProcessor {
       const playerInfo = playersMap[playerId] ?? {};
       const teamInfo = teamsMap[playerInfo.team] ?? {};
 
-      const gwBreakdown = gwRange.map(gw => ({
+      const gwBreakdown = gwRange.map((gw) => ({
         gw,
-        points: data.gwPoints[gw] ?? 0
+        points: data.gwPoints[gw] ?? 0,
       }));
 
       return {
         player_id: playerId,
         name: playerInfo.web_name ?? `Player ${playerId}`,
-        full_name: `${playerInfo.first_name ?? ''} ${playerInfo.second_name ?? ''}`.trim(),
-        team: teamInfo.short_name ?? '',
+        full_name: `${playerInfo.first_name ?? ""} ${
+          playerInfo.second_name ?? ""
+        }`.trim(),
+        team: teamInfo.short_name ?? "",
         position: this._getPositionName(playerInfo.element_type ?? 0),
         total_points: data.total,
-        gameweeks: gwBreakdown
+        gameweeks: gwBreakdown,
       };
     });
 
@@ -384,13 +410,13 @@ export class LeagueDataProcessor {
     return {
       current_gw: currentGw,
       gw_range: gwRange,
-      players: topResults
+      players: topResults,
     };
   }
 
   _getPositionName(elementType) {
-    const positions = { 1: 'GK', 2: 'DEF', 3: 'MID', 4: 'FWD' };
-    return positions[elementType] ?? '';
+    const positions = { 1: "GK", 2: "DEF", 3: "MID", 4: "FWD" };
+    return positions[elementType] ?? "";
   }
 
   async getFixtureDifficulty(numGws = 3) {
@@ -398,7 +424,10 @@ export class LeagueDataProcessor {
     const teamsMap = await this.client.getTeamsMap();
     const fixtures = await this.client.getFixtures();
 
-    const upcomingGws = Array.from({ length: numGws }, (_, i) => currentGw + 1 + i);
+    const upcomingGws = Array.from(
+      { length: numGws },
+      (_, i) => currentGw + 1 + i
+    );
 
     // Build team fixtures
     const teamFixtures = {};
@@ -420,10 +449,10 @@ export class LeagueDataProcessor {
         const awayTeamInfo = teamsMap[awayTeam] ?? {};
         teamFixtures[homeTeam].fixtures.push({
           gw,
-          opponent: awayTeamInfo.short_name ?? '???',
-          opponent_full: awayTeamInfo.name ?? 'Unknown',
+          opponent: awayTeamInfo.short_name ?? "???",
+          opponent_full: awayTeamInfo.name ?? "Unknown",
           is_home: true,
-          difficulty: homeDiff
+          difficulty: homeDiff,
         });
       }
 
@@ -432,10 +461,10 @@ export class LeagueDataProcessor {
         const homeTeamInfo = teamsMap[homeTeam] ?? {};
         teamFixtures[awayTeam].fixtures.push({
           gw,
-          opponent: homeTeamInfo.short_name ?? '???',
-          opponent_full: homeTeamInfo.name ?? 'Unknown',
+          opponent: homeTeamInfo.short_name ?? "???",
+          opponent_full: homeTeamInfo.name ?? "Unknown",
           is_home: false,
-          difficulty: awayDiff
+          difficulty: awayDiff,
         });
       }
     }
@@ -443,16 +472,18 @@ export class LeagueDataProcessor {
     // Calculate average difficulty
     const results = Object.entries(teamFixtures).map(([teamId, data]) => {
       const fixturesList = data.fixtures.sort((a, b) => a.gw - b.gw);
-      const avgDiff = fixturesList.length > 0
-        ? fixturesList.reduce((sum, f) => sum + f.difficulty, 0) / fixturesList.length
-        : 3;
+      const avgDiff =
+        fixturesList.length > 0
+          ? fixturesList.reduce((sum, f) => sum + f.difficulty, 0) /
+            fixturesList.length
+          : 3;
 
       return {
         team_id: parseInt(teamId),
-        team_name: data.team.name ?? 'Unknown',
-        team_short: data.team.short_name ?? '???',
+        team_name: data.team.name ?? "Unknown",
+        team_short: data.team.short_name ?? "???",
         fixtures: fixturesList,
-        avg_difficulty: Math.round(avgDiff * 100) / 100
+        avg_difficulty: Math.round(avgDiff * 100) / 100,
       };
     });
 
@@ -467,7 +498,7 @@ export class LeagueDataProcessor {
     return {
       current_gw: currentGw,
       upcoming_gws: upcomingGws,
-      teams: results
+      teams: results,
     };
   }
 
@@ -485,7 +516,7 @@ export class LeagueDataProcessor {
     try {
       fplEpMap = await this.client.getExpectedPointsMap();
     } catch (e) {
-      console.error('Error fetching FPL expected points:', e.message);
+      console.error("Error fetching FPL expected points:", e.message);
     }
 
     // Build name-to-ep mapping for cross-referencing
@@ -498,8 +529,10 @@ export class LeagueDataProcessor {
 
     for (const entry of leagueEntries) {
       const entryId = entry.entry_id;
-      const entryName = entry.entry_name ?? 'Unknown';
-      const playerName = `${entry.player_first_name ?? ''} ${entry.player_last_name ?? ''}`.trim();
+      const entryName = entry.entry_name ?? "Unknown";
+      const playerName = `${entry.player_first_name ?? ""} ${
+        entry.player_last_name ?? ""
+      }`.trim();
 
       if (!entryId) continue;
 
@@ -524,17 +557,17 @@ export class LeagueDataProcessor {
           const epData = nameToEp[playerWebName.toLowerCase()] ?? {};
           const epNext = epData.epNext ?? 0;
           const chance = epData.chanceOfPlaying;
-          const news = epData.news ?? '';
+          const news = epData.news ?? "";
 
           const playerData = {
             id: playerId,
             name: playerWebName,
-            team: teamInfo.short_name ?? '',
+            team: teamInfo.short_name ?? "",
             position: this._getPositionName(playerInfo.element_type ?? 0),
             ep_next: epNext,
             chance_of_playing: chance,
             news,
-            slot: position
+            slot: position,
           };
 
           if (position <= 11) {
@@ -562,10 +595,13 @@ export class LeagueDataProcessor {
           bench_points: Math.round(benchTotal * 10) / 10,
           starting_xi: startingXi,
           bench,
-          flagged_bench: flaggedPlayers
+          flagged_bench: flaggedPlayers,
         });
       } catch (e) {
-        console.error(`Error fetching predictions for entry ${entryId}:`, e.message);
+        console.error(
+          `Error fetching predictions for entry ${entryId}:`,
+          e.message
+        );
       }
     }
 
@@ -580,7 +616,7 @@ export class LeagueDataProcessor {
     return {
       current_gw: currentGw,
       next_gw: nextGw,
-      entries: results
+      entries: results,
     };
   }
 
@@ -597,7 +633,7 @@ export class LeagueDataProcessor {
 
       if (Array.isArray(elements)) {
         livePoints = Object.fromEntries(
-          elements.map(e => [e.id, e.stats ?? {}])
+          elements.map((e) => [e.id, e.stats ?? {}])
         );
       } else {
         livePoints = Object.fromEntries(
@@ -605,7 +641,7 @@ export class LeagueDataProcessor {
         );
       }
     } catch (e) {
-      console.error('Error fetching live data:', e.message);
+      console.error("Error fetching live data:", e.message);
     }
 
     // Get fixtures for current GW to determine if games have started
@@ -614,46 +650,47 @@ export class LeagueDataProcessor {
     const gwFixtures = [];
     try {
       const fixtures = await this.client.getFixtures();
-      const filtered = fixtures.filter(f => f.event === currentGw);
+      const filtered = fixtures.filter((f) => f.event === currentGw);
       gwFixtures.push(...filtered);
-      
+
       for (const fixture of filtered) {
         const homeTeamInfo = teamsMap[fixture.team_h] ?? {};
         const awayTeamInfo = teamsMap[fixture.team_a] ?? {};
         const started = fixture.started ?? false;
-        const finished = fixture.finished_provisional ?? fixture.finished ?? false;
-        
+        const finished =
+          fixture.finished_provisional ?? fixture.finished ?? false;
+
         // For home team: opponent is away team
         fixturesByTeam[fixture.team_h] = {
-          opponent: awayTeamInfo.short_name ?? '???',
-          opponent_name: awayTeamInfo.name ?? 'Unknown',
+          opponent: awayTeamInfo.short_name ?? "???",
+          opponent_name: awayTeamInfo.name ?? "Unknown",
           is_home: true,
           started,
           finished,
-          kickoff: fixture.kickoff_time
+          kickoff: fixture.kickoff_time,
         };
         fixtureIdByTeam[fixture.team_h] = fixture.id;
-        
+
         // For away team: opponent is home team
         fixturesByTeam[fixture.team_a] = {
-          opponent: homeTeamInfo.short_name ?? '???',
-          opponent_name: homeTeamInfo.name ?? 'Unknown',
+          opponent: homeTeamInfo.short_name ?? "???",
+          opponent_name: homeTeamInfo.name ?? "Unknown",
           is_home: false,
           started,
           finished,
-          kickoff: fixture.kickoff_time
+          kickoff: fixture.kickoff_time,
         };
         fixtureIdByTeam[fixture.team_a] = fixture.id;
       }
     } catch (e) {
-      console.error('Error fetching fixtures:', e.message);
+      console.error("Error fetching fixtures:", e.message);
     }
 
     // Calculate provisional bonus points for each fixture
     const provisionalBonusByPlayer = this._calculateProvisionalBonus(
-      livePoints, 
-      playersMap, 
-      fixtureIdByTeam, 
+      livePoints,
+      playersMap,
+      fixtureIdByTeam,
       gwFixtures
     );
 
@@ -664,29 +701,29 @@ export class LeagueDataProcessor {
     // Get league entry info
     const leagueData = await this.client.getLeagueDetails(leagueId);
     const leagueEntries = leagueData.league_entries ?? [];
-    const entryInfo = leagueEntries.find(e => e.entry_id === entryId) ?? {};
+    const entryInfo = leagueEntries.find((e) => e.entry_id === entryId) ?? {};
 
     const teamColors = {
-      1: '#e30613',   // Arsenal
-      2: '#670e36',   // Aston Villa
-      3: '#da291c',   // Bournemouth
-      4: '#e30613',   // Brentford
-      5: '#0057b8',   // Brighton
-      6: '#034694',   // Chelsea
-      7: '#1b458f',   // Crystal Palace
-      8: '#003399',   // Everton
-      9: '#000000',   // Fulham
-      10: '#003090',  // Ipswich
-      11: '#003090',  // Leicester
-      12: '#c8102e',  // Liverpool
-      13: '#6cabdd',  // Man City
-      14: '#da291c',  // Man United
-      15: '#241f20',  // Newcastle
-      16: '#e53233',  // Nottingham Forest
-      17: '#d71920',  // Southampton
-      18: '#132257',  // Spurs
-      19: '#7a263a',  // West Ham
-      20: '#fdb913'   // Wolves
+      1: "#e30613", // Arsenal
+      2: "#670e36", // Aston Villa
+      3: "#da291c", // Bournemouth
+      4: "#e30613", // Brentford
+      5: "#0057b8", // Brighton
+      6: "#034694", // Chelsea
+      7: "#1b458f", // Crystal Palace
+      8: "#003399", // Everton
+      9: "#000000", // Fulham
+      10: "#003090", // Ipswich
+      11: "#003090", // Leicester
+      12: "#c8102e", // Liverpool
+      13: "#6cabdd", // Man City
+      14: "#da291c", // Man United
+      15: "#241f20", // Newcastle
+      16: "#e53233", // Nottingham Forest
+      17: "#d71920", // Southampton
+      18: "#132257", // Spurs
+      19: "#7a263a", // West Ham
+      20: "#fdb913", // Wolves
     };
 
     const startingXi = [];
@@ -709,30 +746,36 @@ export class LeagueDataProcessor {
       const fixtureInfo = fixturesByTeam[playerInfo.team] ?? {};
       const fixtureStarted = fixtureInfo.started ?? false;
       const hasPlayed = (stats.minutes ?? 0) > 0;
-      
+
       // Get provisional bonus for this player
       const confirmedBonus = stats.bonus ?? 0;
       const provBonus = provisionalBonusByPlayer[playerId] ?? 0;
       // Use confirmed bonus if available, otherwise use provisional
       const displayBonus = confirmedBonus > 0 ? confirmedBonus : provBonus;
       const isProvisionalBonus = confirmedBonus === 0 && provBonus > 0;
-      
+
       // Calculate points
       // API's total_points includes confirmed bonus but NOT provisional bonus
       const apiPoints = (stats.total_points ?? 0) * multiplier;
       // Total points including provisional bonus (for grand total)
-      const points = isProvisionalBonus ? apiPoints + (provBonus * multiplier) : apiPoints;
+      const points = isProvisionalBonus
+        ? apiPoints + provBonus * multiplier
+        : apiPoints;
       // Display points = points WITHOUT bonus (so we can show bonus separately as superscript)
-      const displayPoints = isProvisionalBonus ? apiPoints : (apiPoints - (confirmedBonus * multiplier));
-      
+      const displayPoints = isProvisionalBonus
+        ? apiPoints
+        : apiPoints - confirmedBonus * multiplier;
+
       const playerData = {
         id: playerId,
         name: playerInfo.web_name ?? `Player ${playerId}`,
-        full_name: `${playerInfo.first_name ?? ''} ${playerInfo.second_name ?? ''}`.trim(),
-        team: teamInfo.short_name ?? '',
-        team_name: teamInfo.name ?? '',
+        full_name: `${playerInfo.first_name ?? ""} ${
+          playerInfo.second_name ?? ""
+        }`.trim(),
+        team: teamInfo.short_name ?? "",
+        team_name: teamInfo.name ?? "",
         team_id: playerInfo.team,
-        team_color: teamColors[playerInfo.team] ?? '#666666',
+        team_color: teamColors[playerInfo.team] ?? "#666666",
         position: this._getPositionName(playerInfo.element_type ?? 0),
         element_type: playerInfo.element_type ?? 0,
         slot: position,
@@ -759,7 +802,8 @@ export class LeagueDataProcessor {
         // Advanced stats
         expected_goals: parseFloat(stats.expected_goals) || 0,
         expected_assists: parseFloat(stats.expected_assists) || 0,
-        expected_goal_involvements: parseFloat(stats.expected_goal_involvements) || 0,
+        expected_goal_involvements:
+          parseFloat(stats.expected_goal_involvements) || 0,
         expected_goals_conceded: parseFloat(stats.expected_goals_conceded) || 0,
         defensive_contribution: stats.defensive_contribution ?? 0,
         started: stats.starts ?? 0,
@@ -772,8 +816,8 @@ export class LeagueDataProcessor {
         has_played: hasPlayed,
         // Availability info
         chance_of_playing: playerInfo.chance_of_playing_next_round,
-        news: playerInfo.news ?? '',
-        status: playerInfo.status ?? 'a'
+        news: playerInfo.news ?? "",
+        status: playerInfo.status ?? "a",
       };
 
       if (position <= 11) {
@@ -792,17 +836,27 @@ export class LeagueDataProcessor {
     // Determine formation
     const formation = this._getFormation(startingXi);
 
+    // Check if there are any active games (started but not finished)
+    const hasActiveGames = gwFixtures.some((fixture) => {
+      const started = fixture.started ?? false;
+      const finished = fixture.finished ?? false;
+      return started && !finished;
+    });
+
     return {
       current_gw: currentGw,
       entry_id: entryId,
-      entry_name: entryInfo.entry_name ?? 'Unknown',
-      player_name: `${entryInfo.player_first_name ?? ''} ${entryInfo.player_last_name ?? ''}`.trim(),
+      entry_name: entryInfo.entry_name ?? "Unknown",
+      player_name: `${entryInfo.player_first_name ?? ""} ${
+        entryInfo.player_last_name ?? ""
+      }`.trim(),
       total_points: totalPoints,
       bench_points: benchPoints,
       formation,
       starting_xi: startingXi,
       bench,
-      timestamp: new Date().toISOString()
+      has_fixtures: hasActiveGames,
+      timestamp: new Date().toISOString(),
     };
   }
 
@@ -816,71 +870,76 @@ export class LeagueDataProcessor {
     return `${counts.DEF}-${counts.MID}-${counts.FWD}`;
   }
 
-  _calculateProvisionalBonus(livePoints, playersMap, fixtureIdByTeam, gwFixtures) {
+  _calculateProvisionalBonus(
+    livePoints,
+    playersMap,
+    fixtureIdByTeam,
+    gwFixtures
+  ) {
     const provisionalBonus = {};
-    
+
     // Group all players by their fixture
     const playersByFixture = {};
-    
+
     for (const [playerIdStr, stats] of Object.entries(livePoints)) {
       const playerId = parseInt(playerIdStr);
       const playerInfo = playersMap[playerId];
       if (!playerInfo) continue;
-      
+
       const teamId = playerInfo.team;
       const fixtureId = fixtureIdByTeam[teamId];
       if (!fixtureId) continue;
-      
+
       // Only include players who have played (minutes > 0)
       const minutes = stats.minutes ?? 0;
       if (minutes === 0) continue;
-      
+
       const bps = stats.bps ?? 0;
-      
+
       if (!playersByFixture[fixtureId]) {
         playersByFixture[fixtureId] = [];
       }
-      
+
       playersByFixture[fixtureId].push({
         playerId,
         bps,
-        confirmedBonus: stats.bonus ?? 0
+        confirmedBonus: stats.bonus ?? 0,
       });
     }
-    
+
     // Calculate provisional bonus for each fixture
     for (const [fixtureId, players] of Object.entries(playersByFixture)) {
       // Check if bonus is already confirmed for this fixture
-      const hasConfirmedBonus = players.some(p => p.confirmedBonus > 0);
+      const hasConfirmedBonus = players.some((p) => p.confirmedBonus > 0);
       if (hasConfirmedBonus) continue;
-      
+
       // Sort by BPS descending
       players.sort((a, b) => b.bps - a.bps);
-      
+
       // Award bonus points with tie handling
       let bonusRemaining = 3;
       let i = 0;
-      
+
       while (i < players.length && bonusRemaining > 0) {
         const currentBps = players[i].bps;
-        
+
         // Find all players with the same BPS (ties)
         const tiedPlayers = [];
         while (i < players.length && players[i].bps === currentBps) {
           tiedPlayers.push(players[i]);
           i++;
         }
-        
+
         // All tied players get the same bonus
         for (const player of tiedPlayers) {
           provisionalBonus[player.playerId] = bonusRemaining;
         }
-        
+
         // Reduce bonus by number of tied players
         bonusRemaining -= tiedPlayers.length;
       }
     }
-    
+
     return provisionalBonus;
   }
 
@@ -892,15 +951,17 @@ export class LeagueDataProcessor {
     const deadlines = await this.client.getDeadlines();
 
     // Filter fixtures for the target gameweek
-    const gwFixtures = fixtures.filter(f => f.event === targetGw);
+    const gwFixtures = fixtures.filter((f) => f.event === targetGw);
 
     // Group fixtures by date
     const fixturesByDate = {};
-    
+
     for (const fixture of gwFixtures) {
-      const kickoff = fixture.kickoff_time ? new Date(fixture.kickoff_time) : null;
-      const dateKey = kickoff ? kickoff.toISOString().split('T')[0] : 'TBD';
-      
+      const kickoff = fixture.kickoff_time
+        ? new Date(fixture.kickoff_time)
+        : null;
+      const dateKey = kickoff ? kickoff.toISOString().split("T")[0] : "TBD";
+
       if (!fixturesByDate[dateKey]) {
         fixturesByDate[dateKey] = [];
       }
@@ -913,15 +974,15 @@ export class LeagueDataProcessor {
         kickoff_time: fixture.kickoff_time,
         home_team_id: fixture.team_h,
         home_team: homeTeam.name || `Team ${fixture.team_h}`,
-        home_team_short: homeTeam.short_name || 'UNK',
+        home_team_short: homeTeam.short_name || "UNK",
         away_team_id: fixture.team_a,
         away_team: awayTeam.name || `Team ${fixture.team_a}`,
-        away_team_short: awayTeam.short_name || 'UNK',
+        away_team_short: awayTeam.short_name || "UNK",
         home_score: fixture.team_h_score,
         away_score: fixture.team_a_score,
         started: fixture.started || false,
         finished: fixture.finished || false,
-        finished_provisional: fixture.finished_provisional || false
+        finished_provisional: fixture.finished_provisional || false,
       });
     }
 
@@ -936,9 +997,9 @@ export class LeagueDataProcessor {
 
     // Convert to array sorted by date
     const sortedDates = Object.keys(fixturesByDate).sort();
-    const schedule = sortedDates.map(date => ({
+    const schedule = sortedDates.map((date) => ({
       date,
-      fixtures: fixturesByDate[date]
+      fixtures: fixturesByDate[date],
     }));
 
     return {
@@ -949,8 +1010,8 @@ export class LeagueDataProcessor {
       deadlines: {
         gw_deadline: deadlines.next_deadline,
         waivers_deadline: deadlines.next_waivers,
-        next_gw: deadlines.next_gw
-      }
+        next_gw: deadlines.next_gw,
+      },
     };
   }
 
@@ -969,20 +1030,22 @@ export class LeagueDataProcessor {
     const processStats = (statsArray) => {
       const result = {};
       if (!statsArray) return result;
-      
+
       for (const stat of statsArray) {
         const identifier = stat.identifier;
         result[identifier] = {
-          home: (stat.h || []).map(s => ({
+          home: (stat.h || []).map((s) => ({
             player_id: s.element,
-            player_name: playersMap[s.element]?.web_name || `Player ${s.element}`,
-            value: s.value
+            player_name:
+              playersMap[s.element]?.web_name || `Player ${s.element}`,
+            value: s.value,
           })),
-          away: (stat.a || []).map(s => ({
+          away: (stat.a || []).map((s) => ({
             player_id: s.element,
-            player_name: playersMap[s.element]?.web_name || `Player ${s.element}`,
-            value: s.value
-          }))
+            player_name:
+              playersMap[s.element]?.web_name || `Player ${s.element}`,
+            value: s.value,
+          })),
         };
       }
       return result;
@@ -992,11 +1055,11 @@ export class LeagueDataProcessor {
 
     return {
       id: fixture.id,
-      home_team: homeTeam.name || 'Unknown',
-      home_team_short: homeTeam.short_name || 'UNK',
+      home_team: homeTeam.name || "Unknown",
+      home_team_short: homeTeam.short_name || "UNK",
       home_team_id: fixture.team_h,
-      away_team: awayTeam.name || 'Unknown',
-      away_team_short: awayTeam.short_name || 'UNK',
+      away_team: awayTeam.name || "Unknown",
+      away_team_short: awayTeam.short_name || "UNK",
       away_team_id: fixture.team_a,
       home_score: fixture.team_h_score,
       away_score: fixture.team_a_score,
@@ -1015,8 +1078,11 @@ export class LeagueDataProcessor {
         saves: stats.saves || { home: [], away: [] },
         bonus: stats.bonus || { home: [], away: [] },
         bps: stats.bps || { home: [], away: [] },
-        defensive_contribution: stats.defensive_contribution || { home: [], away: [] }
-      }
+        defensive_contribution: stats.defensive_contribution || {
+          home: [],
+          away: [],
+        },
+      },
     };
   }
 }

@@ -803,9 +803,43 @@ class FPLDraftApp {
       const response = await fetch(`/api/fixture/${fixtureId}/stats`);
       if (!response.ok) throw new Error("Failed to fetch stats");
       const data = await response.json();
+
+      // Update the score in the game row
+      this.updateGameScore(row, data);
+
       this.renderGameStats(statsContainer, data);
     } catch (error) {
       statsContainer.innerHTML = `<div class="game-stats-error">Failed to load stats</div>`;
+    }
+  }
+
+  updateGameScore(row, data) {
+    // Find the score element in the game row
+    const scoreElement = row.querySelector(".game-center");
+    if (!scoreElement) return;
+
+    // Check if it's a score display (not a kickoff time)
+    const existingScore = scoreElement.querySelector(".score");
+    if (!existingScore) return;
+
+    // Update the score with fresh data
+    const isLive = data.started && !data.finished;
+    const scoreHtml = `
+      <div class="score ${isLive ? "live" : ""}">
+        <div class="score-num">${data.home_score ?? 0}</div>
+        <div class="score-sep"></div>
+        <div class="score-num">${data.away_score ?? 0}</div>
+      </div>
+    `;
+
+    scoreElement.innerHTML = scoreHtml;
+
+    // Update the row's finished state if needed
+    if (data.finished_provisional && !row.classList.contains("finished")) {
+      row.classList.add("finished");
+      row.classList.remove("live");
+    } else if (isLive && !row.classList.contains("live")) {
+      row.classList.add("live");
     }
   }
 
@@ -1921,8 +1955,10 @@ class FPLDraftApp {
       this.renderPitch();
       this.updateLiveStatus(true);
 
-      // Start polling
-      this.startLivePolling();
+      // Only start polling if there are games scheduled today
+      if (this.hasGamesToday()) {
+        this.startLivePolling();
+      }
     } catch (error) {
       console.error("Error loading live data:", error);
       document.getElementById("livePitchContainer").innerHTML = `
@@ -1932,6 +1968,15 @@ class FPLDraftApp {
     } finally {
       this.hideLiveSpinner();
     }
+  }
+
+  hasGamesToday() {
+    if (!this.liveData) return false;
+
+    // Check if there are any fixtures scheduled for this gameweek
+    const hasFixtures = this.liveData.has_fixtures === true;
+
+    return hasFixtures;
   }
 
   startLivePolling() {
