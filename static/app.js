@@ -5,7 +5,7 @@ class FPLDraftApp {
     this.leagueId = null;
     this.currentTab = "standings";
     this.currentStandingsSubTab = "season";
-    this.currentStatsSubTab = "playerep";
+    this.currentStatsSubTab = "playerdata";
     this.standingsData = null;
     this.monthlyData = null;
     this.benchData = null;
@@ -16,9 +16,14 @@ class FPLDraftApp {
     this.fixturesDataLoaded = false;
     this.predictionsData = null;
     this.predictionsDataLoaded = false;
-    this.playerEpDataCache = {};
-    this.playerEpData = null;
-    this.playerEpFilter = "available";
+    this.playerDataCache = {};
+    this.playerData = null;
+    this.playerDataFilter = "available";
+    this.playerSortBy = "ep_next";
+    this.playerPositionFilters = [];
+    // Temporary filter state (for modal)
+    this.tempPlayerSortBy = "ep_next";
+    this.tempPlayerPositionFilters = ["GK", "DEF", "MID", "FWD"];
 
     // Games tab state
     this.gamesData = null;
@@ -46,9 +51,9 @@ class FPLDraftApp {
     this.inFormContainer = document.getElementById("inFormContainer");
     this.fixturesContainer = document.getElementById("fixturesContainer");
     this.predictionsContainer = document.getElementById("predictionsContainer");
-    this.playerEpResults = document.getElementById("playerEpResults");
+    this.playerDataResults = document.getElementById("playerDataResults");
     this.playerSearch = document.getElementById("playerSearch");
-    this.epNextGw = document.getElementById("epNextGw");
+    this.playerDataNextGw = document.getElementById("playerDataNextGw");
     this.loadingOverlay = document.getElementById("loadingOverlay");
     this.errorToast = document.getElementById("errorToast");
     this.errorMessage = document.getElementById("errorMessage");
@@ -88,12 +93,44 @@ class FPLDraftApp {
       this.handlePlayerSearch(e.target.value);
     });
 
-    // EP filter tabs (use event delegation since tabs might not exist initially)
+    // Player data filter tabs (use event delegation since tabs might not exist initially)
     document.addEventListener("click", (e) => {
-      if (e.target.closest(".ep-filter-tab")) {
-        const tab = e.target.closest(".ep-filter-tab");
+      if (e.target.closest(".player-data-filter-tab")) {
+        const tab = e.target.closest(".player-data-filter-tab");
         const filter = tab.dataset.filter;
-        this.switchEpFilter(filter);
+        this.switchPlayerDataFilter(filter);
+      }
+    });
+
+    // Filters button toggle (show modal)
+    document.addEventListener("click", (e) => {
+      if (e.target.closest("#filtersBtn")) {
+        this.showFiltersModal();
+      }
+      // Close modal when clicking outside
+      if (e.target.id === "filtersModal") {
+        this.closeFiltersModal();
+      }
+    });
+
+    // Position filter checkboxes (update temp state only)
+    document.addEventListener("change", (e) => {
+      if (e.target.classList.contains("position-filter-checkbox")) {
+        // Update temp state, don't apply yet
+        const checkedBoxes = document.querySelectorAll(
+          ".position-filter-checkbox:checked"
+        );
+        this.tempPlayerPositionFilters = Array.from(checkedBoxes).map(
+          (cb) => cb.value
+        );
+      }
+    });
+
+    // Sort dropdown (update temp state only)
+    document.addEventListener("change", (e) => {
+      if (e.target.id === "sortBySelect") {
+        // Update temp state, don't apply yet
+        this.tempPlayerSortBy = e.target.value;
       }
     });
 
@@ -411,7 +448,7 @@ class FPLDraftApp {
         // Handle stats sub-tabs
         if (mainTab === "stats" && subTab) {
           const validStatsSubTabs = [
-            "playerep",
+            "playerdata",
             "teamep",
             "inform",
             "fixtures",
@@ -442,7 +479,7 @@ class FPLDraftApp {
         }
         if (mainTab === "stats" && subTab) {
           const validStatsSubTabs = [
-            "playerep",
+            "playerdata",
             "teamep",
             "inform",
             "fixtures",
@@ -501,6 +538,7 @@ class FPLDraftApp {
     this.benchDataLoaded = false;
     this.predictionsData = null;
     this.predictionsDataLoaded = false;
+    this.playerDataCache = {}; // Clear player data cache
 
     this.showLoading(true);
 
@@ -538,10 +576,7 @@ class FPLDraftApp {
       this.renderStandings();
       this.renderMonthly();
 
-      // Clear available players cache when league changes
-      if (this.playerEpFilter === "available") {
-        delete this.playerEpDataCache[`available_${this.leagueId}`];
-      }
+      // Player data cache is already cleared above (line 541)
 
       // Load data for current tab if needed (for URL restoration)
       this.loadCurrentTabData();
@@ -558,8 +593,8 @@ class FPLDraftApp {
       this.loadGamesData();
     }
     if (this.currentTab === "stats") {
-      if (this.currentStatsSubTab === "playerep") {
-        this.loadPlayerEpData();
+      if (this.currentStatsSubTab === "playerdata") {
+        this.loadPlayerData();
       }
       if (this.currentStatsSubTab === "teamep" && !this.predictionsDataLoaded) {
         this.loadTeamPredictionsData();
@@ -1206,7 +1241,7 @@ class FPLDraftApp {
 
     // Lazy load player EP data when stats tab is selected
     if (tabName === "stats") {
-      this.loadPlayerEpData();
+      this.loadPlayerData();
     }
 
     // Initialize live tab when selected
@@ -1263,8 +1298,8 @@ class FPLDraftApp {
     }
 
     // Load data when switching to sub-tabs
-    if (subTabName === "playerep") {
-      this.loadPlayerEpData();
+    if (subTabName === "playerdata") {
+      this.loadPlayerData();
     }
     if (
       subTabName === "teamep" &&
@@ -1284,29 +1319,17 @@ class FPLDraftApp {
     }
   }
 
-  async loadPlayerEpData() {
-    const cacheKey =
-      this.playerEpFilter === "available"
-        ? `available_${this.leagueId}`
-        : "all";
-
-    if (this.playerEpDataCache[cacheKey]) {
-      this.playerEpData = this.playerEpDataCache[cacheKey];
-      this.epNextGw.textContent = this.playerEpData.next_gw;
-      const currentSearch = this.playerSearch.value;
-      this.renderPlayerEp(currentSearch);
+  async loadPlayerData() {
+    // Check if we already have the data cached
+    if (this.playerDataCache.all) {
+      this.playerData = this.playerDataCache.all;
+      this.playerDataNextGw.textContent = this.playerData.next_gw;
+      this.renderPlayerData();
+      this.updatePlayerDataTitle();
       return;
     }
 
-    const filterAvailable = this.playerEpFilter === "available";
-    if (filterAvailable && !this.leagueId) {
-      this.playerEpResults.innerHTML = `
-        <p class="empty-state">Please load a league first to see available players</p>
-      `;
-      return;
-    }
-
-    this.playerEpResults.innerHTML = `
+    this.playerDataResults.innerHTML = `
       <div class="loading-stats">
         <div class="spinner-small"></div>
         <p>Loading player data...</p>
@@ -1314,44 +1337,132 @@ class FPLDraftApp {
     `;
 
     try {
-      const url = `/api/players/expected-points${
-        filterAvailable && this.leagueId
-          ? `?league_id=${this.leagueId}&filter_available=true`
-          : ""
+      const url = `/api/players/data${
+        this.leagueId ? `?league_id=${this.leagueId}` : ""
       }`;
 
       const response = await fetch(url);
       if (!response.ok) throw new Error("API returned " + response.status);
 
-      this.playerEpData = await response.json();
-      this.playerEpDataCache[cacheKey] = this.playerEpData;
-      this.epNextGw.textContent = this.playerEpData.next_gw;
-      const currentSearch = this.playerSearch.value;
-      this.renderPlayerEp(currentSearch);
+      const data = await response.json();
+      this.playerData = data;
+      this.playerDataCache.all = data; // Cache the full dataset
+      this.playerDataNextGw.textContent = data.next_gw;
+      this.renderPlayerData();
+      this.updatePlayerDataTitle();
     } catch (error) {
-      this.playerEpResults.innerHTML = `
+      this.playerDataResults.innerHTML = `
         <p class="empty-state error-state">Failed to load player data: ${error.message}</p>
       `;
     }
   }
 
-  switchEpFilter(filter) {
-    if (this.playerEpFilter === filter) return;
+  switchPlayerDataFilter(filter) {
+    if (this.playerDataFilter === filter) return;
 
-    this.playerEpFilter = filter;
+    this.playerDataFilter = filter;
 
-    document.querySelectorAll(".ep-filter-tab").forEach((tab) => {
+    document.querySelectorAll(".player-data-filter-tab").forEach((tab) => {
       tab.classList.toggle("active", tab.dataset.filter === filter);
     });
 
     if (filter === "available" && !this.leagueId) {
-      this.playerEpResults.innerHTML = `
+      this.playerDataResults.innerHTML = `
         <p class="empty-state">Please load a league first to see available players</p>
       `;
       return;
     }
 
-    this.loadPlayerEpData();
+    // Just re-render with the new filter (no API call needed!)
+    this.renderPlayerData();
+    this.updatePlayerDataTitle();
+  }
+
+  updatePlayerDataTitle() {
+    const titleElement = document.getElementById("playerDataTitle");
+    const subtitleElement = document.getElementById("playerDataSubtitle");
+
+    if (!titleElement || !subtitleElement) return;
+
+    // Build description based on active filters
+    const parts = [];
+
+    // Position filters
+    const activePositions = this.getActivePositionFilters();
+    if (activePositions.length > 0 && activePositions.length < 4) {
+      parts.push(activePositions.join("/"));
+    }
+
+    // Sort criteria
+    const sortLabels = {
+      ep_next: "by Predicted Points",
+      xA_per_90: "by xA/90",
+      xG_per_90: "by xG/90",
+      xGI_per_90: "by xGI/90",
+      xGC_per_90: "by xGC/90",
+      def_per_90: "by Def/90",
+      minutes: "by Minutes",
+    };
+
+    const sortLabel = sortLabels[this.playerSortBy] || "";
+    if (sortLabel) {
+      parts.push(sortLabel);
+    }
+
+    // Update title
+    titleElement.textContent = parts.join(" ");
+
+    // Update subtitle based on sort criteria
+    if (this.playerSortBy === "ep_next") {
+      subtitleElement.textContent = "for next GW";
+    } else {
+      subtitleElement.textContent = "";
+    }
+  }
+
+  showFiltersModal() {
+    // Initialize temp state with current applied filters
+    this.tempPlayerSortBy = this.playerSortBy;
+    this.tempPlayerPositionFilters = this.getActivePositionFilters();
+
+    // Set the UI to match temp state
+    const sortSelect = document.getElementById("sortBySelect");
+    if (sortSelect) {
+      sortSelect.value = this.tempPlayerSortBy;
+    }
+
+    // Set checkboxes
+    document
+      .querySelectorAll(".position-filter-checkbox")
+      .forEach((checkbox) => {
+        checkbox.checked = this.tempPlayerPositionFilters.includes(
+          checkbox.value
+        );
+      });
+
+    const modal = document.getElementById("filtersModal");
+    if (modal) {
+      modal.style.display = "flex";
+    }
+  }
+
+  closeFiltersModal() {
+    const modal = document.getElementById("filtersModal");
+    if (modal) {
+      modal.style.display = "none";
+    }
+  }
+
+  applyFilters() {
+    // Apply the temporary filters to actual state
+    this.playerSortBy = this.tempPlayerSortBy;
+
+    // Re-render with new filters
+    this.renderPlayerData();
+    this.updatePlayerDataTitle();
+
+    // Close modal
+    this.closeFiltersModal();
   }
 
   async loadTeamPredictionsData() {
@@ -1378,18 +1489,53 @@ class FPLDraftApp {
     }
   }
 
-  renderPlayerEp(searchQuery = "") {
-    if (!this.playerEpData || !this.playerEpData.players) {
-      this.playerEpResults.innerHTML =
+  renderPlayerData() {
+    if (!this.playerData || !this.playerData.players) {
+      this.playerDataResults.innerHTML =
         '<p class="empty-state">No player data available</p>';
       return;
     }
 
-    let players = this.playerEpData.players;
-    const query = searchQuery.toLowerCase().trim();
+    let players = [...this.playerData.players];
+    const ownedIds = new Set(this.playerData.owned_player_ids || []);
 
+    // Filter by availability
+    if (this.playerDataFilter === "available") {
+      if (!this.leagueId) {
+        this.playerDataResults.innerHTML = `
+          <p class="empty-state">Please load a league first to see available players</p>
+        `;
+        return;
+      }
+      players = players.filter((p) => !ownedIds.has(p.id));
+    }
+
+    // Filter by position (if any position filters are active)
+    const activePositions = this.getActivePositionFilters();
+    if (activePositions.length > 0 && activePositions.length < 4) {
+      players = players.filter((p) => activePositions.includes(p.position));
+    }
+
+    // Filter by minutes threshold for per-90 stats
+    const sortBy = this.playerSortBy || "ep_next";
+    const isPer90Stat = [
+      "xA_per_90",
+      "xG_per_90",
+      "xGI_per_90",
+      "xGC_per_90",
+      "def_per_90",
+    ].includes(sortBy);
+    if (isPer90Stat) {
+      // Only show players with at least 60% of possible minutes played
+      const currentGw = this.playerData.current_gw || 20;
+      const possibleMinutes = currentGw * 90;
+      const minMinutes = possibleMinutes * 0.6; // player needs to have played at least 60% of possible minutes, to be eligible
+      players = players.filter((p) => p.minutes >= minMinutes);
+    }
+
+    // Filter by search query
+    const query = this.playerSearch.value.toLowerCase().trim();
     if (query) {
-      // Filter by search query
       players = players.filter(
         (p) =>
           p.name.toLowerCase().includes(query) ||
@@ -1397,37 +1543,121 @@ class FPLDraftApp {
           p.team.toLowerCase().includes(query)
       );
     }
+
+    // Sort by selected metric
+    players = this.sortPlayers(players, sortBy);
+
     // Show up to 5 results
     players = players.slice(0, 5);
 
     if (players.length === 0) {
-      this.playerEpResults.innerHTML = `
-        <p class="no-results">No players found for "${this.escapeHtml(
-          searchQuery
-        )}"</p>
+      this.playerDataResults.innerHTML = `
+        <p class="no-results">No players found</p>
       `;
       return;
     }
 
-    this.playerEpResults.innerHTML = `
+    this.playerDataResults.innerHTML = `
       <div class="player-ep-list">
         ${players
-          .map((p, idx) => this.renderPlayerEpRow(p, query ? null : idx + 1))
+          .map((p, idx) =>
+            this.renderPlayerDataRow(p, query ? null : idx + 1, sortBy)
+          )
           .join("")}
       </div>
     `;
   }
 
-  renderPlayerEpRow(player, rank = null) {
+  getActivePositionFilters() {
+    const checkboxes = document.querySelectorAll(
+      ".position-filter-checkbox:checked"
+    );
+    return Array.from(checkboxes).map((cb) => cb.value);
+  }
+
+  sortPlayers(players, sortBy) {
+    const sorted = [...players];
+
+    switch (sortBy) {
+      case "ep_next":
+        return sorted.sort((a, b) => b.ep_next - a.ep_next);
+      case "xA_per_90":
+        return sorted.sort((a, b) => {
+          const aVal = a.expected_assists_per_90 || 0;
+          const bVal = b.expected_assists_per_90 || 0;
+          return bVal - aVal;
+        });
+      case "xG_per_90":
+        return sorted.sort((a, b) => {
+          const aVal = a.expected_goals_per_90 || 0;
+          const bVal = b.expected_goals_per_90 || 0;
+          return bVal - aVal;
+        });
+      case "xGI_per_90":
+        return sorted.sort((a, b) => {
+          const aVal = a.expected_goal_involvements_per_90 || 0;
+          const bVal = b.expected_goal_involvements_per_90 || 0;
+          return bVal - aVal;
+        });
+      case "xGC_per_90":
+        return sorted.sort((a, b) => {
+          const aVal = a.expected_goals_conceded_per_90 || 0;
+          const bVal = b.expected_goals_conceded_per_90 || 0;
+          return aVal - bVal; // Lower is better for conceded
+        });
+      case "def_per_90":
+        return sorted.sort((a, b) => {
+          const aVal = a.defensive_contributions_per_90 || 0;
+          const bVal = b.defensive_contributions_per_90 || 0;
+          return bVal - aVal;
+        });
+      case "minutes":
+        return sorted.sort((a, b) => b.minutes - a.minutes);
+      default:
+        return sorted;
+    }
+  }
+
+  renderPlayerDataRow(player, rank = null, sortBy = "ep_next") {
     const posClass = `pos-${player.position.toLowerCase()}`;
-    const epClass =
-      player.ep_next >= 6 ? "ep-high" : player.ep_next >= 4 ? "ep-med" : "";
     const injuryIcon =
       player.chance_of_playing !== null && player.chance_of_playing < 100
         ? `<span class="injury-flag" title="${
             player.news || "Doubt"
           }">⚠️</span>`
         : "";
+
+    // Calculate the display value based on sort criteria
+    let displayValue;
+    switch (sortBy) {
+      case "xA_per_90":
+        displayValue = (player.expected_assists_per_90 || 0).toFixed(2);
+        break;
+      case "xG_per_90":
+        displayValue = (player.expected_goals_per_90 || 0).toFixed(2);
+        break;
+      case "xGI_per_90":
+        displayValue = (player.expected_goal_involvements_per_90 || 0).toFixed(
+          2
+        );
+        break;
+      case "xGC_per_90":
+        displayValue = (player.expected_goals_conceded_per_90 || 0).toFixed(2);
+        break;
+      case "def_per_90":
+        displayValue = (player.defensive_contributions_per_90 || 0).toFixed(2);
+        break;
+      case "minutes":
+        displayValue = player.minutes;
+        break;
+      case "ep_next":
+      default:
+        displayValue = player.ep_next;
+        break;
+    }
+
+    // Highlight based on rank (top 2 get highlight)
+    const epClass = rank && rank <= 2 ? "ep-high" : "";
 
     return `
       <div class="player-ep-row ${epClass}">
@@ -1441,14 +1671,14 @@ class FPLDraftApp {
             <span class="ep-team">${player.team}</span>
           </span>
         </div>
-        <span class="ep-points">${player.ep_next}</span>
+        <span class="ep-points">${displayValue}</span>
       </div>
     `;
   }
 
   handlePlayerSearch(query) {
-    if (!this.playerEpData) return;
-    this.renderPlayerEp(query);
+    if (!this.playerData) return;
+    this.renderPlayerData(query);
   }
 
   renderPredictions() {

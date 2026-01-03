@@ -308,8 +308,7 @@ app.get('/api/league/:leagueId/predictions', heavyEndpointLimiter, async (req, r
   }
 });
 
-app.get('/api/players/expected-points', async (req, res) => {
-  const filterAvailable = req.query.filter_available === 'true';
+app.get('/api/players/data', async (req, res) => {
   let leagueIdValue = null;
   
   if (req.query.league_id) {
@@ -321,34 +320,32 @@ app.get('/api/players/expected-points', async (req, res) => {
   }
   
   try {
-    // Create cache key based on filter parameters
-    const cacheKey = filterAvailable && leagueIdValue
-      ? `players:ep:available:${leagueIdValue}`
-      : 'players:ep:all';
-    
     const result = await cache.wrap(
-      cacheKey,
+      'players:data',
       async () => {
-        let players = await client.getAllPlayersEp();
+        const players = await client.getAllPlayersData();
         const currentGw = await client.getCurrentGameweek();
         
-        if (filterAvailable && leagueIdValue) {
-          const ownedPlayerIds = await client.getOwnedPlayersInLeague(leagueIdValue);
-          players = players.filter(p => !ownedPlayerIds.has(p.id));
+        // Get owned player IDs if league is specified
+        let ownedPlayerIds = [];
+        if (leagueIdValue) {
+          const ownedSet = await client.getOwnedPlayersInLeague(leagueIdValue);
+          ownedPlayerIds = Array.from(ownedSet);
         }
         
         return {
           current_gw: currentGw,
           next_gw: currentGw + 1,
-          players
+          players,
+          owned_player_ids: ownedPlayerIds
         };
       },
-      CACHE_TTL.PLAYER_EP
+      CACHE_TTL.PLAYER_DATA
     );
     
     res.json(result);
   } catch (e) {
-    console.error('Error getting expected points:', e.message);
+    console.error('Error getting player data:', e.message);
     res.status(500).json({ error: e.message });
   }
 });

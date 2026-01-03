@@ -164,8 +164,8 @@
         <section id="stats-tab" class="tab-content">
           <!-- Sub-tabs for different stats -->
           <nav class="sub-tabs stats-sub-tabs">
-            <button class="sub-tab active" data-subtab="playerep">
-              Player EP
+            <button class="sub-tab active" data-subtab="playerdata">
+              Player Data
             </button>
             <button class="sub-tab" data-subtab="teamep">Team EP</button>
             <button class="sub-tab" data-subtab="inform">In Form</button>
@@ -173,32 +173,38 @@
             <button class="sub-tab" data-subtab="bench">Bench Pts</button>
           </nav>
 
-          <!-- Player EP Sub-tab -->
-          <div id="playerep-subtab" class="subtab-content active">
+          <!-- Player Data Sub-tab -->
+          <div id="playerdata-subtab" class="subtab-content active">
             <div class="card">
               <div class="card-header">
-                <h3>Player Expected Points</h3>
-                <p class="card-subtitle">
-                  Predicted points for GW <span id="epNextGw">-</span>
+                <h3 id="playerDataTitle">Player Data</h3>
+                <p class="card-subtitle" id="playerDataSubtitle">
+                  GW <span id="playerDataNextGw">-</span>
                 </p>
               </div>
-              <div class="player-ep-content">
-                <div class="ep-filter-tabs">
-                  <button
-                    class="ep-filter-tab active"
-                    data-filter="available"
-                    id="epFilterAvailable"
-                  >
-                    Available Players
-                  </button>
-                  <button
-                    class="ep-filter-tab"
-                    data-filter="all"
-                    id="epFilterAll"
-                  >
-                    All Players
+              <div class="player-data-content">
+                <div class="player-data-controls">
+                  <div class="player-data-filter-tabs">
+                    <button
+                      class="player-data-filter-tab active"
+                      data-filter="available"
+                      id="playerDataFilterAvailable"
+                    >
+                      Available Players
+                    </button>
+                    <button
+                      class="player-data-filter-tab"
+                      data-filter="all"
+                      id="playerDataFilterAll"
+                    >
+                      All Players
+                    </button>
+                  </div>
+                  <button class="filters-btn" id="filtersBtn">
+                    <span>⚙️</span> Filters
                   </button>
                 </div>
+
                 <div class="player-search-box">
                   <input
                     type="text"
@@ -206,7 +212,7 @@
                     placeholder="Search for a player..."
                   />
                 </div>
-                <div id="playerEpResults">
+                <div id="playerDataResults">
                   <p class="empty-state">Loading top players...</p>
                 </div>
               </div>
@@ -362,6 +368,79 @@
         });
       }
     </script>
+
+    <!-- Filters Modal -->
+    <div id="filtersModal" class="modal" style="display: none">
+      <div class="modal-content filters-modal-content">
+        <div class="modal-header">
+          <h3>Filters</h3>
+          <button class="modal-close" onclick="app.closeFiltersModal()">
+            &times;
+          </button>
+        </div>
+        <div class="modal-body">
+          <div class="filter-section">
+            <label class="filter-label">Positions:</label>
+            <div class="position-filters">
+              <label class="checkbox-label">
+                <input
+                  type="checkbox"
+                  class="position-filter-checkbox"
+                  value="GK"
+                  checked
+                />
+                <span>GK</span>
+              </label>
+              <label class="checkbox-label">
+                <input
+                  type="checkbox"
+                  class="position-filter-checkbox"
+                  value="DEF"
+                  checked
+                />
+                <span>DEF</span>
+              </label>
+              <label class="checkbox-label">
+                <input
+                  type="checkbox"
+                  class="position-filter-checkbox"
+                  value="MID"
+                  checked
+                />
+                <span>MID</span>
+              </label>
+              <label class="checkbox-label">
+                <input
+                  type="checkbox"
+                  class="position-filter-checkbox"
+                  value="FWD"
+                  checked
+                />
+                <span>FWD</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="filter-section">
+            <label class="filter-label" for="sortBySelect">Sort By:</label>
+            <select id="sortBySelect" class="sort-select">
+              <option value="ep_next">Predicted Points</option>
+              <option value="xA_per_90">Expected Assists per 90</option>
+              <option value="xG_per_90">Expected Goals per 90</option>
+              <option value="xGI_per_90">
+                Expected Goal Involvements per 90
+              </option>
+              <option value="xGC_per_90">Expected Goals Conceded per 90</option>
+              <option value="def_per_90">Defensive Contributions per 90</option>
+              <option value="minutes">Minutes Played</option>
+            </select>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button onclick="app.applyFilters()">Done</button>
+        </div>
+      </div>
+    </div>
 
     <!-- Vercel Analytics -->
     <script defer src="/_vercel/insights/script.js"></script>

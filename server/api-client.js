@@ -22,7 +22,7 @@ export class FPLDraftClient {
 
   async getBootstrapStatic() {
     return cache.wrap(
-      'bootstrap:static',
+      "bootstrap:static",
       async () => {
         const response = await this.client.get(
           `${this.baseUrl}/bootstrap-static`
@@ -62,7 +62,7 @@ export class FPLDraftClient {
 
   async getGame() {
     return cache.wrap(
-      'game:current',
+      "game:current",
       async () => {
         const response = await this.client.get(`${this.baseUrl}/game`);
         return response.data;
@@ -101,7 +101,7 @@ export class FPLDraftClient {
 
   async getGameweekDates() {
     return cache.wrap(
-      'gameweek:dates',
+      "gameweek:dates",
       async () => {
         const bootstrap = await this.getBootstrapStatic();
         const eventsContainer = bootstrap.events ?? {};
@@ -166,7 +166,7 @@ export class FPLDraftClient {
   async getFixtures() {
     // Fixtures endpoint is only on the main FPL API
     return cache.wrap(
-      'fixtures:all',
+      "fixtures:all",
       async () => {
         const response = await this.client.get(`${this.fplUrl}/fixtures/`);
         return response.data;
@@ -190,9 +190,11 @@ export class FPLDraftClient {
 
   async getFplBootstrap() {
     return cache.wrap(
-      'fpl:bootstrap',
+      "fpl:bootstrap",
       async () => {
-        const response = await this.client.get(`${this.fplUrl}/bootstrap-static/`);
+        const response = await this.client.get(
+          `${this.fplUrl}/bootstrap-static/`
+        );
         return response.data;
       },
       CACHE_TTL.BOOTSTRAP
@@ -226,7 +228,7 @@ export class FPLDraftClient {
     );
   }
 
-  async getAllPlayersEp() {
+  async getAllPlayersData() {
     const fplData = await this.getFplBootstrap();
     const elements = fplData.elements ?? [];
     const teams = Object.fromEntries(
@@ -237,6 +239,8 @@ export class FPLDraftClient {
     const players = elements.map((p) => {
       const epNext = parseFloat(p.ep_next) || 0;
       const teamInfo = teams[p.team] ?? {};
+      const minutes = parseInt(p.minutes) || 0;
+      const minutes90 = minutes / 90 || 1; // Avoid division by zero
 
       return {
         id: p.id,
@@ -245,11 +249,24 @@ export class FPLDraftClient {
         team: teamInfo.short_name ?? "",
         team_name: teamInfo.name ?? "",
         position: positions[p.element_type] ?? "",
+        position_id: p.element_type,
         ep_next: epNext,
         form: parseFloat(p.form) || 0,
         news: p.news ?? "",
         chance_of_playing: p.chance_of_playing_next_round,
         total_points: p.total_points ?? 0,
+        minutes: minutes,
+        // Per 90 stats
+        expected_goals_per_90: (parseFloat(p.expected_goals) || 0) / minutes90,
+        expected_assists_per_90: (parseFloat(p.expected_assists) || 0) / minutes90,
+        expected_goal_involvements_per_90: (parseFloat(p.expected_goal_involvements) || 0) / minutes90,
+        expected_goals_conceded_per_90: (parseFloat(p.expected_goals_conceded) || 0) / minutes90,
+        defensive_contributions_per_90: parseFloat(p.defensive_contribution_per_90) || 0,
+        // Raw stats
+        expected_goals: parseFloat(p.expected_goals) || 0,
+        expected_assists: parseFloat(p.expected_assists) || 0,
+        expected_goal_involvements: parseFloat(p.expected_goal_involvements) || 0,
+        expected_goals_conceded: parseFloat(p.expected_goals_conceded) || 0,
       };
     });
 
@@ -261,16 +278,42 @@ export class FPLDraftClient {
     const leagueEntries = leagueData.league_entries ?? [];
     const currentGw = await this.getCurrentGameweek();
 
-    const ownedPlayerIds = new Set();
+    // Get Draft player data (these use Draft IDs)
+    const draftPlayersMap = await this.getPlayersMap();
+
+    // Get FPL player data (these use FPL IDs)
+    const fplData = await this.getFplBootstrap();
+    const fplPlayers = fplData.elements ?? [];
+
+    // Create a map: "web_name|team_id" -> FPL ID
+    // Using name + team makes it more unique (handles players with same name on different teams)
+    const keyToFplId = {};
+    for (const player of fplPlayers) {
+      const name = (player.web_name || "").toLowerCase().trim();
+      const team = player.team;
+      if (name && team) {
+        const key = `${name}|${team}`;
+        keyToFplId[key] = player.id;
+      }
+    }
+
+    const ownedFplIds = new Set();
+
+    console.log(
+      `[DEBUG] Fetching owned players for league ${leagueId}, GW ${currentGw}`
+    );
 
     const fetchPromises = leagueEntries
       .filter((entry) => entry.entry_id)
       .map((entry) =>
         this.getEntryEvent(entry.entry_id, currentGw)
-          .then((eventData) => ({
-            success: true,
-            picks: eventData.picks ?? [],
-          }))
+          .then((eventData) => {
+            const picks = eventData.picks ?? [];
+            return {
+              success: true,
+              picks,
+            };
+          })
           .catch((e) => {
             console.error(
               `Error fetching picks for entry ${entry.entry_id}:`,
@@ -285,13 +328,33 @@ export class FPLDraftClient {
     for (const result of results) {
       if (result.success) {
         for (const pick of result.picks) {
-          if (pick.element) {
-            ownedPlayerIds.add(pick.element);
+          const draftPlayerId = pick.element;
+          if (!draftPlayerId) continue;
+
+          // Get player info from Draft API
+          const draftPlayerInfo = draftPlayersMap[draftPlayerId];
+          if (!draftPlayerInfo) continue;
+
+          const playerName = (draftPlayerInfo.web_name || "")
+            .toLowerCase()
+            .trim();
+          const team = draftPlayerInfo.team;
+
+          // Map to FPL ID using player name + team
+          const key = `${playerName}|${team}`;
+          const fplId = keyToFplId[key];
+
+          if (fplId) {
+            ownedFplIds.add(fplId);
+          } else {
+            console.log(
+              `[DEBUG] Could not map: ${draftPlayerInfo.web_name} (${draftPlayerInfo.team}) - Draft ID: ${draftPlayerId}`
+            );
           }
         }
       }
     }
 
-    return ownedPlayerIds;
+    return ownedFplIds;
   }
 }

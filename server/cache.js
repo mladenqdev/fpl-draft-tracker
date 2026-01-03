@@ -19,8 +19,8 @@ const CACHE_TTL = {
   LIVE_DATA: 30,          // 30 seconds - live scores during games (FPL updates every 30s)
   FIXTURE_STATS: 30,      // 30 seconds - individual fixture stats
   
-  // Expected points
-  PLAYER_EP: 10800,       // 3 hours - expected points (updated weekly)
+  // Player data
+  PLAYER_DATA: 10800,     // 3 hours - player data with stats (updated weekly)
   
   // Heavy computations
   BENCH_POINTS: 21600,    // 6 hours - bench analysis (expensive, changes weekly)
