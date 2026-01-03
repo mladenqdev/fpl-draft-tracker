@@ -3046,12 +3046,13 @@ body {
   /* Sub-tabs mobile */
   .sub-tabs {
     width: 100%;
-    justify-content: center;
   }
 
   .sub-tab {
+    flex: 1;
     padding: 6px 12px;
     font-size: 12px;
+    text-align: center;
   }
 
   /* Bench table mobile */
