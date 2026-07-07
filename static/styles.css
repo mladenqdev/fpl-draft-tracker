@@ -2877,13 +2877,23 @@ body {
 
   .tabs {
     overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
     margin-bottom: 16px;
     gap: 4px;
   }
 
+  .tabs::-webkit-scrollbar {
+    display: none;
+  }
+
   .tab {
     padding: 10px 16px;
+  }
+
+  .tab.active::after {
+    bottom: -8px;
   }
 
   .deadlines-container {
