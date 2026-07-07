@@ -1,5 +1,27 @@
 // FPL Draft Tracker - Frontend JavaScript
 
+// Hall of fame for finished seasons. The Draft API only serves the current
+// season (league IDs reset every year), so this history is maintained by hand.
+// Add a new entry at the top of the array after each season ends.
+const LEGACY_SEASONS = [
+  {
+    season: "2025/26",
+    podium: [
+      { rank: 1, manager: "Aleksandar Mikic" },
+      { rank: 2, manager: "Mladen Savic" },
+      { rank: 3, manager: "Uros Krasnic" },
+    ],
+  },
+  {
+    season: "2024/25",
+    podium: [
+      { rank: 1, manager: "Mladen Savic" },
+      { rank: 2, manager: "Aleksandar Mikic" },
+      { rank: 3, manager: "Uros Krasnic" },
+    ],
+  },
+];
+
 class FPLDraftApp {
   constructor() {
     this.leagueId = null;
@@ -47,6 +69,7 @@ class FPLDraftApp {
     this.currentGw = document.getElementById("currentGw");
     this.standingsBody = document.getElementById("standingsBody");
     this.monthlyContainer = document.getElementById("monthlyContainer");
+    this.legacyContainer = document.getElementById("legacyContainer");
     this.benchStatsContainer = document.getElementById("benchStatsContainer");
     this.inFormContainer = document.getElementById("inFormContainer");
     this.fixturesContainer = document.getElementById("fixturesContainer");
@@ -146,6 +169,9 @@ class FPLDraftApp {
 
     // Setup player modal
     this.setupPlayerModal();
+
+    // Legacy data is static, render it once up front
+    this.renderLegacy();
 
     // Check for saved league ID or configured one
     this.checkConfig();
@@ -426,7 +452,7 @@ class FPLDraftApp {
 
         // Handle standings sub-tabs
         if (mainTab === "standings" && subTab) {
-          const validStandingsSubTabs = ["season", "monthly"];
+          const validStandingsSubTabs = ["season", "monthly", "legacy"];
           if (validStandingsSubTabs.includes(subTab)) {
             this.currentStandingsSubTab = subTab;
             document
@@ -472,7 +498,7 @@ class FPLDraftApp {
       } else {
         this.switchTab(mainTab, false);
         if (mainTab === "standings" && subTab) {
-          const validStandingsSubTabs = ["season", "monthly"];
+          const validStandingsSubTabs = ["season", "monthly", "legacy"];
           if (validStandingsSubTabs.includes(subTab)) {
             this.switchStandingsSubTab(subTab, false);
           }
@@ -676,6 +702,56 @@ class FPLDraftApp {
             `;
       })
       .join("");
+  }
+
+  renderLegacy() {
+    if (!LEGACY_SEASONS.length) {
+      this.legacyContainer.innerHTML =
+        '<p class="empty-state">No past seasons yet</p>';
+      return;
+    }
+
+    const medals = { 2: "🥈", 3: "🥉" };
+
+    this.legacyContainer.innerHTML = `
+      <div class="legacy-grid">
+        ${LEGACY_SEASONS.map((seasonData) => {
+          const champion = seasonData.podium.find((e) => e.rank === 1);
+          const runnersUp = seasonData.podium.filter((e) => e.rank > 1);
+
+          return `
+            <div class="legacy-card">
+              <div class="legacy-season">${this.escapeHtml(
+                seasonData.season
+              )}</div>
+              <div class="legacy-champion">
+                <div class="legacy-trophy">🏆</div>
+                <div class="legacy-champion-name">${this.escapeHtml(
+                  champion?.manager ?? "-"
+                )}</div>
+                <div class="legacy-champion-label">Champion</div>
+              </div>
+              <div class="legacy-runners-up">
+                ${runnersUp
+                  .map(
+                    (entry) => `
+                  <div class="legacy-runner-up">
+                    <span class="legacy-medal">${
+                      medals[entry.rank] ?? entry.rank
+                    }</span>
+                    <span class="legacy-runner-name">${this.escapeHtml(
+                      entry.manager
+                    )}</span>
+                  </div>
+                `
+                  )
+                  .join("")}
+              </div>
+            </div>
+          `;
+        }).join("")}
+      </div>
+    `;
   }
 
   async loadGamesData(gw = null) {

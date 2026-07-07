@@ -1775,7 +1775,9 @@ body {
   font-size: 14px;
   font-family: var(--font-family);
   cursor: pointer;
-  transition: border-color 0.2s, background-image 0.2s;
+  transition:
+    border-color 0.2s,
+    background-image 0.2s;
   -webkit-appearance: none;
   appearance: none;
   -moz-appearance: none;
@@ -3586,4 +3588,118 @@ body {
     gap: 6px;
     flex-wrap: wrap;
   }
+}
+
+/* ============== LEGACY TAB ============== */
+.legacy-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 16px;
+}
+
+.legacy-card {
+  position: relative;
+  overflow: hidden;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--border-radius);
+  padding: 28px 24px 24px;
+  text-align: center;
+}
+
+.legacy-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--accent-gold),
+    transparent
+  );
+}
+
+.legacy-card::after {
+  content: "";
+  position: absolute;
+  top: -60px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 260px;
+  height: 160px;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(233, 179, 8, 0.12),
+    transparent 70%
+  );
+  pointer-events: none;
+}
+
+.legacy-season {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 4px;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+  margin-bottom: 16px;
+}
+
+.legacy-champion {
+  padding: 8px 0 20px;
+}
+
+.legacy-trophy {
+  font-size: 46px;
+  line-height: 1;
+  margin-bottom: 12px;
+  filter: drop-shadow(0 0 18px rgba(233, 179, 8, 0.45));
+}
+
+.legacy-champion-name {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--accent-gold);
+}
+
+.legacy-champion-label {
+  display: inline-block;
+  margin-top: 12px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: var(--accent-gold);
+  background: rgba(233, 179, 8, 0.1);
+  border: 1px solid rgba(233, 179, 8, 0.35);
+  border-radius: 20px;
+  padding: 4px 14px;
+}
+
+.legacy-runners-up {
+  border-top: 1px solid var(--border-color);
+  padding-top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.legacy-runner-up {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 8px;
+  font-size: 15px;
+}
+
+.legacy-medal {
+  font-size: 18px;
+  line-height: 1;
+}
+
+.legacy-runner-name {
+  font-weight: 600;
+  color: var(--text-primary);
 }
