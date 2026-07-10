@@ -184,11 +184,35 @@ class FPLDraftApp {
     // Setup player modal
     this.setupPlayerModal();
 
+    // Scroll hints (fade + chevron) for horizontally scrollable sub-tabs
+    this.setupSubTabScrollHints();
+
     // Legacy data is static, render it once up front
     this.renderLegacy();
 
     // Check for saved league ID or configured one
     this.checkConfig();
+  }
+
+  setupSubTabScrollHints() {
+    document.querySelectorAll(".sub-tabs-wrap").forEach((wrap) => {
+      const nav = wrap.querySelector(".sub-tabs");
+      if (!nav) return;
+
+      const update = () => {
+        const maxScroll = nav.scrollWidth - nav.clientWidth;
+        wrap.classList.toggle(
+          "scroll-right",
+          maxScroll > 2 && nav.scrollLeft < maxScroll - 2
+        );
+        wrap.classList.toggle("scroll-left", nav.scrollLeft > 2);
+      };
+
+      nav.addEventListener("scroll", update, { passive: true });
+      // Fires on window resize AND when the nav becomes visible (tab switch)
+      new ResizeObserver(update).observe(nav);
+      update();
+    });
   }
 
   setupPlayerModal() {
