@@ -4243,3 +4243,75 @@ body {
   color: var(--text-muted);
   font-weight: 400;
 }
+
+/* ============== LEGACY SEASON RECAP ============== */
+.legacy-card-clickable {
+  cursor: pointer;
+  transition: border-color 0.2s, transform 0.2s;
+}
+
+.legacy-card-clickable:hover {
+  border-color: rgba(233, 179, 8, 0.5);
+  transform: translateY(-2px);
+}
+
+.legacy-view-hint {
+  margin-top: 14px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent-gold);
+}
+
+.legacy-no-data {
+  margin-top: 14px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.legacy-detail-header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+
+.legacy-back-btn {
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-family: var(--font-family);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 8px 14px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.legacy-back-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--text-muted);
+}
+
+.legacy-detail-title {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.legacy-detail-season {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.legacy-detail-champion {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--accent-gold);
+}
+
+.legacy-detail-card {
+  margin-top: 16px;
+}

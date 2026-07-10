@@ -2,10 +2,13 @@
 
 // Hall of fame for finished seasons. The Draft API only serves the current
 // season (league IDs reset every year), so this history is maintained by hand.
-// Add a new entry at the top of the array after each season ends.
+// Add a new entry at the top of the array after each season ends, and run
+// `node scripts/snapshot-season.mjs <leagueId> <slug>` (while the season is
+// still on the API) to capture the full recap into static/legacy/<slug>.json.
 const LEGACY_SEASONS = [
   {
     season: "2025/26",
+    data: "/static/legacy/2025-26.json",
     podium: [
       { rank: 1, manager: "Aleksandar Mikic" },
       { rank: 2, manager: "Mladen Savic" },
@@ -42,7 +45,6 @@ class FPLDraftApp {
     this.draftDataLoaded = false;
     this.raceData = null;
     this.raceDataLoaded = false;
-    this.raceMode = "total";
     this.transfersData = null;
     this.transfersDataLoaded = false;
     this.transfersManagerFilter = null;
@@ -743,7 +745,13 @@ class FPLDraftApp {
       return;
     }
 
-    const { managers, steals, busts, rounds } = this.draftData;
+    this.draftContainer.innerHTML = this.buildDraftRecapHtml(this.draftData);
+  }
+
+  // Builds the draft recap markup for any season's data - used by the
+  // Draft tab and the Legacy season recap
+  buildDraftRecapHtml(draftData) {
+    const { managers, steals, busts, rounds } = draftData;
 
     const bestDraft = [...managers].sort(
       (a, b) => b.total_drafted_points - a.total_drafted_points
@@ -754,12 +762,12 @@ class FPLDraftApp {
     const summaryCards = `
       <div class="draft-summary-grid">
         ${
-          !this.draftData.hindsight_available
+          !draftData.hindsight_available
             ? `
         <div class="draft-summary-card">
           <div class="draft-summary-label">💎💀 Steals & Busts</div>
           <div class="draft-summary-detail">
-            Unlock after GW${this.draftData.hindsight_from_gw} — once enough of
+            Unlock after GW${draftData.hindsight_from_gw} — once enough of
             the season has been played to judge the picks
           </div>
         </div>`
@@ -876,7 +884,7 @@ class FPLDraftApp {
       })
       .join("");
 
-    this.draftContainer.innerHTML = `
+    return `
       ${summaryCards}
       <div class="draft-board-scroll">
         <div class="draft-board" style="grid-template-columns: 44px repeat(${managers.length}, minmax(150px, 1fr));">
@@ -928,7 +936,14 @@ class FPLDraftApp {
       return;
     }
 
-    const legend = this.raceData.series
+    this.raceContainer.innerHTML = this.buildRaceView(this.raceData, "total");
+    this.wireRaceView(this.raceContainer, this.raceData);
+  }
+
+  // Builds the complete race section (toggle + chart + records) for any
+  // season's data - used by the live Race tab and the Legacy season recap
+  buildRaceView(raceData, mode) {
+    const legend = raceData.series
       .map(
         (s) => `
         <span class="legend-chip">
@@ -940,31 +955,53 @@ class FPLDraftApp {
       )
       .join("");
 
-    this.raceContainer.innerHTML = `
-      <div class="race-controls">
-        <div class="race-toggle">
-          <button class="race-toggle-btn ${
-            this.raceMode === "total" ? "active" : ""
-          }" data-race-mode="total">Total points</button>
-          <button class="race-toggle-btn ${
-            this.raceMode === "gap" ? "active" : ""
-          }" data-race-mode="gap">Gap to leader</button>
+    return `
+      <div class="race-view" data-race-mode="${mode}">
+        <div class="race-controls">
+          <div class="race-toggle">
+            <button class="race-toggle-btn ${
+              mode === "total" ? "active" : ""
+            }" data-race-mode="total">Total points</button>
+            <button class="race-toggle-btn ${
+              mode === "gap" ? "active" : ""
+            }" data-race-mode="gap">Gap to leader</button>
+          </div>
+          <div class="race-legend">${legend}</div>
         </div>
-        <div class="race-legend">${legend}</div>
+        <div class="race-chart-wrap">
+          ${this.renderRaceChart(raceData, mode)}
+          <div class="race-tooltip hidden"></div>
+        </div>
+        ${this.renderRaceRecords(raceData)}
       </div>
-      <div class="race-chart-wrap" id="raceChartWrap">
-        ${this.renderRaceChart()}
-        <div class="race-tooltip hidden" id="raceTooltip"></div>
-      </div>
-      ${this.renderRaceRecords()}
     `;
-
-    this.setupRaceInteractions();
   }
 
-  renderRaceChart() {
-    const { gws, series } = this.raceData;
-    const mode = this.raceMode;
+  wireRaceView(rootEl, raceData) {
+    const view = rootEl.querySelector(".race-view");
+    if (!view) return;
+
+    view.querySelectorAll(".race-toggle-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const mode = btn.dataset.raceMode;
+        if (view.dataset.raceMode === mode) return;
+        view.dataset.raceMode = mode;
+        view
+          .querySelectorAll(".race-toggle-btn")
+          .forEach((b) => b.classList.toggle("active", b === btn));
+        view.querySelector(".race-chart-wrap").innerHTML = `
+          ${this.renderRaceChart(raceData, mode)}
+          <div class="race-tooltip hidden"></div>
+        `;
+        this.wireRaceHover(view, raceData);
+      });
+    });
+
+    this.wireRaceHover(view, raceData);
+  }
+
+  renderRaceChart(raceData, mode) {
+    const { gws, series } = raceData;
 
     // Chart geometry (viewBox coordinates)
     const W = 800;
@@ -1093,14 +1130,14 @@ class FPLDraftApp {
       .join("");
 
     return `
-      <svg viewBox="0 0 ${W} ${H}" class="race-chart" id="raceChart" role="img"
+      <svg viewBox="0 0 ${W} ${H}" class="race-chart" role="img"
            aria-label="Cumulative points race chart">
         ${gridLines}
         ${xLabels}
         <text x="${M.left + plotW / 2}" y="${
       H - 2
     }" class="race-axis-label" text-anchor="middle">Gameweek</text>
-        <line id="raceCrosshair" x1="0" y1="${M.top}" x2="0" y2="${
+        <line x1="0" y1="${M.top}" x2="0" y2="${
       M.top + plotH
     }" class="race-crosshair hidden" />
         ${lines}
@@ -1111,8 +1148,8 @@ class FPLDraftApp {
     `;
   }
 
-  renderRaceRecords() {
-    const r = this.raceData.records ?? {};
+  renderRaceRecords(raceData) {
+    const r = raceData.records ?? {};
     const cards = [];
 
     if (r.highest_gw) {
@@ -1180,27 +1217,15 @@ class FPLDraftApp {
     `;
   }
 
-  setupRaceInteractions() {
-    // Mode toggle
-    this.raceContainer
-      .querySelectorAll(".race-toggle-btn")
-      .forEach((btn) => {
-        btn.addEventListener("click", () => {
-          if (this.raceMode === btn.dataset.raceMode) return;
-          this.raceMode = btn.dataset.raceMode;
-          this.renderRace();
-        });
-      });
-
-    // Hover crosshair + tooltip
-    const wrap = document.getElementById("raceChartWrap");
-    const svg = document.getElementById("raceChart");
-    const tooltip = document.getElementById("raceTooltip");
-    const crosshair = document.getElementById("raceCrosshair");
+  wireRaceHover(view, raceData) {
+    const wrap = view.querySelector(".race-chart-wrap");
+    const svg = wrap?.querySelector(".race-chart");
+    const tooltip = wrap?.querySelector(".race-tooltip");
+    const crosshair = svg?.querySelector(".race-crosshair");
     if (!wrap || !svg || !tooltip || !crosshair) return;
 
-    const { gws, series } = this.raceData;
-    const mode = this.raceMode;
+    const { gws, series } = raceData;
+    const mode = view.dataset.raceMode;
     const leaderAt = gws.map((_, i) =>
       Math.max(...series.map((s) => s.cumulative[i]))
     );
@@ -1259,7 +1284,7 @@ class FPLDraftApp {
           (sr) => String(sr.entry_id) === dot.dataset.series
         );
         if (!s) return;
-        const minMax = this._raceDomain(mode);
+        const minMax = this._raceDomain(raceData, mode);
         const v =
           mode === "total" ? s.cumulative[i] : s.cumulative[i] - leaderAt[i];
         const yPos =
@@ -1292,8 +1317,8 @@ class FPLDraftApp {
     });
   }
 
-  _raceDomain(mode) {
-    const { gws, series } = this.raceData;
+  _raceDomain(raceData, mode) {
+    const { gws, series } = raceData;
     const leaderAt = gws.map((_, i) =>
       Math.max(...series.map((s) => s.cumulative[i]))
     );
@@ -1339,14 +1364,10 @@ class FPLDraftApp {
     }
   }
 
-  renderTransfers() {
-    if (!this.transfersData || !this.transfersData.feed?.length) {
-      this.transfersContainer.innerHTML =
-        '<p class="empty-state">No transfers made in this league yet</p>';
-      return;
-    }
-
-    const { managers, best_pickups, worst_drops } = this.transfersData;
+  // Builds the transfers summary (highlight cards + per-manager table) for
+  // any season's data - used by the Transfers tab and the Legacy season recap
+  buildTransfersSummaryHtml(transfersData) {
+    const { managers, best_pickups, worst_drops } = transfersData;
     const bestPickup = best_pickups[0];
     const worstDrop = worst_drops[0];
     const mostActive = managers[0];
@@ -1444,6 +1465,18 @@ class FPLDraftApp {
       </div>
     `;
 
+    return `${summaryCards}${managersTable}`;
+  }
+
+  renderTransfers() {
+    if (!this.transfersData || !this.transfersData.feed?.length) {
+      this.transfersContainer.innerHTML =
+        '<p class="empty-state">No transfers made in this league yet</p>';
+      return;
+    }
+
+    const { managers } = this.transfersData;
+
     const filterChips = `
       <div class="manager-filter-chips">
         <button class="filter-chip ${
@@ -1463,8 +1496,7 @@ class FPLDraftApp {
     `;
 
     this.transfersContainer.innerHTML = `
-      ${summaryCards}
-      ${managersTable}
+      ${this.buildTransfersSummaryHtml(this.transfersData)}
       ${filterChips}
       <div id="transfersFeed">${this.renderTransfersFeed()}</div>
     `;
@@ -1605,12 +1637,15 @@ class FPLDraftApp {
 
     this.legacyContainer.innerHTML = `
       <div class="legacy-grid">
-        ${LEGACY_SEASONS.map((seasonData) => {
+        ${LEGACY_SEASONS.map((seasonData, idx) => {
           const champion = seasonData.podium.find((e) => e.rank === 1);
           const runnersUp = seasonData.podium.filter((e) => e.rank > 1);
+          const clickable = Boolean(seasonData.data);
 
           return `
-            <div class="legacy-card">
+            <div class="legacy-card ${
+              clickable ? "legacy-card-clickable" : ""
+            }" ${clickable ? `data-season-index="${idx}"` : ""}>
               <div class="legacy-season">${this.escapeHtml(
                 seasonData.season
               )}</div>
@@ -1637,11 +1672,99 @@ class FPLDraftApp {
                   )
                   .join("")}
               </div>
+              ${
+                clickable
+                  ? '<div class="legacy-view-hint">View full recap ›</div>'
+                  : '<div class="legacy-no-data">No detailed data</div>'
+              }
             </div>
           `;
         }).join("")}
       </div>
     `;
+
+    this.legacyContainer
+      .querySelectorAll(".legacy-card-clickable")
+      .forEach((card) => {
+        card.addEventListener("click", () => {
+          const season = LEGACY_SEASONS[parseInt(card.dataset.seasonIndex, 10)];
+          if (season) this.openLegacySeason(season);
+        });
+      });
+  }
+
+  async openLegacySeason(seasonData) {
+    this.legacyContainer.innerHTML = `
+      <div class="loading-stats">
+        <div class="spinner-small"></div>
+        <p>Loading ${this.escapeHtml(seasonData.season)} recap...</p>
+      </div>
+    `;
+
+    try {
+      const response = await fetch(seasonData.data);
+      if (!response.ok) throw new Error("Snapshot not found");
+      const snap = await response.json();
+
+      const champion = seasonData.podium.find((e) => e.rank === 1);
+
+      this.legacyContainer.innerHTML = `
+        <div class="legacy-detail">
+          <div class="legacy-detail-header">
+            <button class="legacy-back-btn" id="legacyBackBtn">‹ All seasons</button>
+            <div class="legacy-detail-title">
+              <span class="legacy-detail-season">${this.escapeHtml(
+                seasonData.season
+              )}</span>
+              <span class="legacy-detail-champion">🏆 ${this.escapeHtml(
+                champion?.manager ?? "-"
+              )}</span>
+            </div>
+          </div>
+          ${
+            snap.story?.series?.length
+              ? `
+          <div class="card legacy-detail-card">
+            <div class="card-header"><h3>Season Race</h3></div>
+            ${this.buildRaceView(snap.story, "total")}
+          </div>`
+              : ""
+          }
+          ${
+            snap.draft?.rounds?.length
+              ? `
+          <div class="card legacy-detail-card">
+            <div class="card-header"><h3>Draft Recap</h3></div>
+            ${this.buildDraftRecapHtml(snap.draft)}
+          </div>`
+              : ""
+          }
+          ${
+            snap.transfers?.managers?.length
+              ? `
+          <div class="card legacy-detail-card">
+            <div class="card-header"><h3>Transfers</h3></div>
+            ${this.buildTransfersSummaryHtml(snap.transfers)}
+          </div>`
+              : ""
+          }
+        </div>
+      `;
+
+      if (snap.story?.series?.length) {
+        this.wireRaceView(this.legacyContainer, snap.story);
+      }
+      document
+        .getElementById("legacyBackBtn")
+        .addEventListener("click", () => this.renderLegacy());
+    } catch (error) {
+      this.legacyContainer.innerHTML = `
+        <p class="empty-state error-state">
+          Failed to load season recap: ${error.message}
+        </p>
+        <button class="legacy-back-btn" onclick="app.renderLegacy()">‹ All seasons</button>
+      `;
+    }
   }
 
   async loadGamesData(gw = null) {
