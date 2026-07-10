@@ -190,6 +190,25 @@ app.get('/api/league/:leagueId/monthly', heavyEndpointLimiter, async (req, res) 
   }
 });
 
+app.get('/api/league/:leagueId/draft', async (req, res) => {
+  const validation = validateLeagueId(req.params.leagueId);
+  if (!validation.valid) {
+    return res.status(400).json({ error: validation.error });
+  }
+
+  try {
+    const recap = await cache.wrap(
+      `league:${validation.value}:draft`,
+      () => processor.getDraftRecap(validation.value),
+      CACHE_TTL.DRAFT_CHOICES
+    );
+    res.json(recap);
+  } catch (e) {
+    console.error('Error getting draft recap:', e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
 app.get('/api/gameweek/current', async (req, res) => {
   try {
     const gw = await client.getCurrentGameweek();

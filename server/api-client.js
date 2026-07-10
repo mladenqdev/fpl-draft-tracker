@@ -46,6 +46,19 @@ export class FPLDraftClient {
     );
   }
 
+  async getDraftChoices(leagueId) {
+    return cache.wrap(
+      `league:${leagueId}:draft-choices`,
+      async () => {
+        const response = await this.client.get(
+          `${this.baseUrl}/draft/${leagueId}/choices`
+        );
+        return response.data;
+      },
+      CACHE_TTL.DRAFT_CHOICES
+    );
+  }
+
   async getElementStatus(leagueId) {
     return cache.wrap(
       `league:${leagueId}:element-status`,

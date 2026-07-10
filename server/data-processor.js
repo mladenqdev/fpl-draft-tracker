@@ -178,6 +178,122 @@ export class LeagueDataProcessor {
     };
   }
 
+  async getDraftRecap(leagueId) {
+    const [choicesData, leagueData, playersMap, teamsMap] = await Promise.all([
+      this.client.getDraftChoices(leagueId),
+      this.client.getLeagueDetails(leagueId),
+      this.client.getPlayersMap(),
+      this.client.getTeamsMap(),
+    ]);
+
+    // Copy before sorting - cached data is shared (useClones: false).
+    // "index" is the overall pick number (1..45); "pick" is within-round.
+    const choices = [...(choicesData.choices ?? [])].sort(
+      (a, b) => a.index - b.index
+    );
+
+    const entryLookup = {};
+    for (const entry of leagueData.league_entries ?? []) {
+      if (entry.entry_id) {
+        entryLookup[entry.entry_id] = {
+          entry_name: entry.entry_name ?? "",
+          manager: `${entry.player_first_name ?? ""} ${
+            entry.player_last_name ?? ""
+          }`.trim(),
+        };
+      }
+    }
+
+    // Rank drafted players by their season total (1 = best drafted player)
+    const draftedIds = [...new Set(choices.map((c) => c.element))];
+    const rankById = {};
+    draftedIds
+      .map((id) => ({ id, points: playersMap[id]?.total_points ?? 0 }))
+      .sort((a, b) => b.points - a.points)
+      .forEach((p, idx) => {
+        rankById[p.id] = idx + 1;
+      });
+
+    const picks = choices.map((choice) => {
+      const playerInfo = playersMap[choice.element] ?? {};
+      const entryInfo = entryLookup[choice.entry] ?? {
+        entry_name: choice.entry_name ?? "",
+        manager: `${choice.player_first_name ?? ""} ${
+          choice.player_last_name ?? ""
+        }`.trim(),
+      };
+      const pointsRank = rankById[choice.element] ?? draftedIds.length;
+
+      return {
+        pick: choice.index,
+        round: choice.round,
+        entry_id: choice.entry,
+        entry_name: entryInfo.entry_name,
+        manager: entryInfo.manager,
+        element: choice.element,
+        name: playerInfo.web_name ?? "Unknown",
+        position: this._getPositionName(playerInfo.element_type),
+        team: teamsMap[playerInfo.team]?.short_name ?? "",
+        season_points: playerInfo.total_points ?? 0,
+        points_rank: pointsRank,
+        value: choice.index - pointsRank,
+        was_auto: choice.was_auto ?? false,
+        is_steal: false,
+        is_bust: false,
+      };
+    });
+
+    const byValueDesc = [...picks].sort((a, b) => b.value - a.value);
+    const steals = byValueDesc.filter((p) => p.value > 0).slice(0, 3);
+    const busts = byValueDesc
+      .filter((p) => p.value < 0)
+      .slice(-3)
+      .reverse();
+    steals.forEach((p) => (p.is_steal = true));
+    busts.forEach((p) => (p.is_bust = true));
+
+    // Per-manager summary, in draft order (round 1 pick order)
+    const managerOrder = [];
+    const managers = {};
+    for (const pick of picks) {
+      if (!managers[pick.entry_id]) {
+        managerOrder.push(pick.entry_id);
+        managers[pick.entry_id] = {
+          entry_id: pick.entry_id,
+          entry_name: pick.entry_name,
+          manager: pick.manager,
+          draft_position: managerOrder.length,
+          total_drafted_points: 0,
+          auto_picks: 0,
+        };
+      }
+      const m = managers[pick.entry_id];
+      m.total_drafted_points += pick.season_points;
+      if (pick.was_auto) m.auto_picks += 1;
+    }
+
+    const managersList = managerOrder.map((entryId) => managers[entryId]);
+
+    // Board grouped by round
+    const roundsMap = {};
+    for (const pick of picks) {
+      if (!roundsMap[pick.round]) roundsMap[pick.round] = [];
+      roundsMap[pick.round].push(pick);
+    }
+    const rounds = Object.keys(roundsMap)
+      .map(Number)
+      .sort((a, b) => a - b)
+      .map((round) => ({ round, picks: roundsMap[round] }));
+
+    return {
+      league_id: leagueId,
+      managers: managersList,
+      steals,
+      busts,
+      rounds,
+    };
+  }
+
   async getBenchPoints(leagueId) {
     const leagueData = await this.client.getLeagueDetails(leagueId);
     const leagueEntries = leagueData.league_entries ?? [];

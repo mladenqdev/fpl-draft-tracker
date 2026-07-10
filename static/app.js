@@ -38,6 +38,8 @@ class FPLDraftApp {
     this.fixturesDataLoaded = false;
     this.predictionsData = null;
     this.predictionsDataLoaded = false;
+    this.draftData = null;
+    this.draftDataLoaded = false;
     this.playerDataCache = {};
     this.playerData = null;
     this.playerDataFilter = "available";
@@ -73,6 +75,7 @@ class FPLDraftApp {
     this.monthlyContainer = document.getElementById("monthlyContainer");
     this.legacyContainer = document.getElementById("legacyContainer");
     this.benchStatsContainer = document.getElementById("benchStatsContainer");
+    this.draftContainer = document.getElementById("draftContainer");
     this.inFormContainer = document.getElementById("inFormContainer");
     this.fixturesContainer = document.getElementById("fixturesContainer");
     this.predictionsContainer = document.getElementById("predictionsContainer");
@@ -489,6 +492,7 @@ class FPLDraftApp {
             "inform",
             "fixtures",
             "bench",
+            "draft",
           ];
           if (validStatsSubTabs.includes(subTab)) {
             this.currentStatsSubTab = subTab;
@@ -520,6 +524,7 @@ class FPLDraftApp {
             "inform",
             "fixtures",
             "bench",
+            "draft",
           ];
           if (validStatsSubTabs.includes(subTab)) {
             this.switchStatsSubTab(subTab, false);
@@ -574,6 +579,8 @@ class FPLDraftApp {
     this.benchDataLoaded = false;
     this.predictionsData = null;
     this.predictionsDataLoaded = false;
+    this.draftData = null;
+    this.draftDataLoaded = false;
     this.playerDataCache = {}; // Clear player data cache
 
     this.showLoading(true);
@@ -656,6 +663,9 @@ class FPLDraftApp {
     if (subTabName === "bench" && !this.benchDataLoaded && this.leagueId) {
       this.loadBenchData();
     }
+    if (subTabName === "draft" && !this.draftDataLoaded && this.leagueId) {
+      this.loadDraftData();
+    }
   }
 
   async loadBenchData() {
@@ -680,6 +690,170 @@ class FPLDraftApp {
         <p class="empty-state error-state">Failed to load bench statistics: ${error.message}</p>
       `;
     }
+  }
+
+  async loadDraftData() {
+    if (this.draftDataLoaded || !this.leagueId) return;
+
+    this.draftContainer.innerHTML = `
+      <div class="loading-stats">
+        <div class="spinner-small"></div>
+        <p>Loading draft recap...</p>
+      </div>
+    `;
+
+    try {
+      const response = await fetch(`/api/league/${this.leagueId}/draft`);
+      if (!response.ok) throw new Error("Failed to load draft recap");
+
+      this.draftData = await response.json();
+      this.draftDataLoaded = true;
+      this.renderDraftRecap();
+    } catch (error) {
+      this.draftContainer.innerHTML = `
+        <p class="empty-state error-state">Failed to load draft recap: ${error.message}</p>
+      `;
+    }
+  }
+
+  renderDraftRecap() {
+    if (!this.draftData || !this.draftData.rounds?.length) {
+      this.draftContainer.innerHTML =
+        '<p class="empty-state">No draft data available</p>';
+      return;
+    }
+
+    const { managers, steals, busts, rounds } = this.draftData;
+
+    const bestDraft = [...managers].sort(
+      (a, b) => b.total_drafted_points - a.total_drafted_points
+    )[0];
+    const topSteal = steals[0];
+    const topBust = busts[0];
+
+    const summaryCards = `
+      <div class="draft-summary-grid">
+        ${
+          topSteal
+            ? `
+        <div class="draft-summary-card steal">
+          <div class="draft-summary-label">💎 Steal of the draft</div>
+          <div class="draft-summary-value">${this.escapeHtml(
+            topSteal.name
+          )}</div>
+          <div class="draft-summary-detail">
+            Pick #${topSteal.pick} → finished #${topSteal.points_rank} of all
+            drafted players (${topSteal.season_points} pts) — ${this.escapeHtml(
+                topSteal.manager
+              )}
+          </div>
+        </div>`
+            : ""
+        }
+        ${
+          topBust
+            ? `
+        <div class="draft-summary-card bust">
+          <div class="draft-summary-label">💀 Bust of the draft</div>
+          <div class="draft-summary-value">${this.escapeHtml(
+            topBust.name
+          )}</div>
+          <div class="draft-summary-detail">
+            Pick #${topBust.pick} → finished #${topBust.points_rank} of ${
+                rounds.length * managers.length
+              } drafted
+            (${topBust.season_points} pts) — ${this.escapeHtml(
+                topBust.manager
+              )}
+          </div>
+        </div>`
+            : ""
+        }
+        <div class="draft-summary-card">
+          <div class="draft-summary-label">🏆 Best draft</div>
+          <div class="draft-summary-value">${this.escapeHtml(
+            bestDraft.manager
+          )}</div>
+          <div class="draft-summary-detail">
+            ${managers
+              .map(
+                (m) =>
+                  `${this.escapeHtml(m.manager.split(" ")[0])}: ${
+                    m.total_drafted_points
+                  }`
+              )
+              .join(" · ")} pts from drafted players
+          </div>
+        </div>
+      </div>
+    `;
+
+    const headerCells = managers
+      .map(
+        (m) => `
+        <div class="draft-cell draft-header-cell">
+          <span class="draft-manager-name">${this.escapeHtml(m.manager)}</span>
+          <span class="draft-team-name">${this.escapeHtml(m.entry_name)}</span>
+        </div>`
+      )
+      .join("");
+
+    const boardRows = rounds
+      .map((roundData) => {
+        const cells = managers
+          .map((m) => {
+            const pick = roundData.picks.find(
+              (p) => p.entry_id === m.entry_id
+            );
+            if (!pick) return '<div class="draft-cell"></div>';
+
+            const markers = [
+              pick.was_auto ? "🤖" : "",
+              pick.is_steal ? "💎" : "",
+              pick.is_bust ? "💀" : "",
+            ]
+              .filter(Boolean)
+              .join(" ");
+
+            const cellClass = pick.is_steal
+              ? "steal"
+              : pick.is_bust
+              ? "bust"
+              : "";
+
+            return `
+              <div class="draft-cell ${cellClass}" title="Pick #${pick.pick}">
+                <span class="draft-pick-name">${this.escapeHtml(
+                  pick.name
+                )} ${markers}</span>
+                <span class="draft-pick-meta">
+                  <span class="ep-pos pos-${pick.position.toLowerCase()}">${
+              pick.position
+            }</span>
+                  <span class="draft-pick-team">${pick.team}</span>
+                  <span class="draft-pick-pts">${pick.season_points} pts</span>
+                </span>
+              </div>`;
+          })
+          .join("");
+
+        return `
+          <div class="draft-round-label">R${roundData.round}</div>
+          ${cells}
+        `;
+      })
+      .join("");
+
+    this.draftContainer.innerHTML = `
+      ${summaryCards}
+      <div class="draft-board-scroll">
+        <div class="draft-board" style="grid-template-columns: 44px repeat(${managers.length}, minmax(150px, 1fr));">
+          <div class="draft-round-label"></div>
+          ${headerCells}
+          ${boardRows}
+        </div>
+      </div>
+    `;
   }
 
   renderStandings() {
