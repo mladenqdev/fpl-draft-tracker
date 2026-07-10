@@ -24,10 +24,14 @@ const CACHE_TTL = {
   // Player data
   PLAYER_DATA: 10800,     // 3 hours - player data with stats (updated weekly)
   
+  // Entry data
+  ENTRY_HISTORY: 3600,    // 1 hour - per-GW points history for an entry
+
   // Heavy computations
   BENCH_POINTS: 21600,    // 6 hours - bench analysis (expensive, changes weekly)
   PREDICTIONS: 10800,     // 3 hours - team predictions (based on weekly EP data)
   MONTHLY_STATS: 3600,    // 1 hour - monthly breakdown (historical data)
+  SEASON_STORY: 3600,     // 1 hour - race chart + season records
 };
 
 class CacheManager {

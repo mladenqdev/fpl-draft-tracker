@@ -178,6 +178,168 @@ export class LeagueDataProcessor {
     };
   }
 
+  async getSeasonStory(leagueId) {
+    const leagueData = await this.client.getLeagueDetails(leagueId);
+    const leagueEntries = leagueData.league_entries ?? [];
+    const currentGw = await this.client.getCurrentGameweek();
+    const gws = Array.from({ length: currentGw }, (_, i) => i + 1);
+
+    // Fetch all entry histories in parallel (same pattern as getMonthlyPoints)
+    const entryHistoryPromises = leagueEntries
+      .filter((entry) => entry.entry_id)
+      .map((entry, idx) =>
+        this.client
+          .getEntryHistory(entry.entry_id)
+          .then((history) => ({
+            success: true,
+            entryId: entry.entry_id,
+            entryName: entry.entry_name ?? "Unknown",
+            playerName: `${entry.player_first_name ?? ""} ${
+              entry.player_last_name ?? ""
+            }`.trim(),
+            colorIndex: idx,
+            historyData: history.history ?? [],
+          }))
+          .catch((e) => {
+            console.error(
+              `Error fetching history for entry ${entry.entry_id}:`,
+              e.message
+            );
+            return { success: false, entryId: entry.entry_id };
+          })
+      );
+
+    const entryHistories = await Promise.all(entryHistoryPromises);
+
+    const series = entryHistories
+      .filter((r) => r.success)
+      .map((r) => {
+        const pointsByGw = {};
+        for (const gwData of r.historyData) {
+          if (gwData.event) pointsByGw[gwData.event] = gwData.points ?? 0;
+        }
+
+        const gwPoints = gws.map((gw) => pointsByGw[gw] ?? 0);
+        const cumulative = [];
+        let running = 0;
+        for (const points of gwPoints) {
+          running += points;
+          cumulative.push(running);
+        }
+
+        return {
+          entry_id: r.entryId,
+          entry_name: r.entryName,
+          manager: r.playerName,
+          color_index: r.colorIndex,
+          gw_points: gwPoints,
+          cumulative,
+        };
+      });
+
+    // ---- Records ----
+    let highestGw = null;
+    let lowestGw = null;
+    for (const s of series) {
+      s.gw_points.forEach((points, i) => {
+        if (!highestGw || points > highestGw.points) {
+          highestGw = { ...this._storyEntryRef(s), gw: gws[i], points };
+        }
+        if (!lowestGw || points < lowestGw.points) {
+          lowestGw = { ...this._storyEntryRef(s), gw: gws[i], points };
+        }
+      });
+    }
+
+    // Weeks at #1 (cumulative leader; ties shared) + biggest lead
+    const topCounts = {};
+    series.forEach((s) => (topCounts[s.entry_id] = 0));
+    let biggestLead = null;
+    gws.forEach((gw, i) => {
+      const totals = series.map((s) => s.cumulative[i]).sort((a, b) => b - a);
+      const max = totals[0];
+      const gap = totals.length > 1 ? max - totals[1] : 0;
+      for (const s of series) {
+        if (s.cumulative[i] === max) topCounts[s.entry_id] += 1;
+      }
+      const leader = series.find((s) => s.cumulative[i] === max);
+      if (leader && (!biggestLead || gap > biggestLead.gap)) {
+        biggestLead = { ...this._storyEntryRef(leader), gw, gap };
+      }
+    });
+    const weeksAtTop = series
+      .map((s) => ({ ...this._storyEntryRef(s), count: topCounts[s.entry_id] }))
+      .sort((a, b) => b.count - a.count);
+
+    // Longest streak of GW wins (strict winner; a tie breaks every streak)
+    let longestStreak = null;
+    const streaks = {};
+    series.forEach((s) => (streaks[s.entry_id] = 0));
+    gws.forEach((gw, i) => {
+      const best = Math.max(...series.map((s) => s.gw_points[i]));
+      const winners = series.filter((s) => s.gw_points[i] === best);
+      for (const s of series) {
+        if (winners.length === 1 && winners[0] === s) {
+          streaks[s.entry_id] += 1;
+          if (!longestStreak || streaks[s.entry_id] > longestStreak.length) {
+            longestStreak = {
+              ...this._storyEntryRef(s),
+              length: streaks[s.entry_id],
+              start_gw: gw - streaks[s.entry_id] + 1,
+              end_gw: gw,
+            };
+          }
+        } else {
+          streaks[s.entry_id] = 0;
+        }
+      }
+    });
+
+    // Best month (reuses the monthly breakdown)
+    let bestMonth = null;
+    try {
+      const months = await this.getMonthlyPoints(leagueId);
+      for (const month of months) {
+        if (
+          month.winner &&
+          (!bestMonth || month.winner.total_points > bestMonth.points)
+        ) {
+          bestMonth = {
+            entry_id: month.winner.entry_id,
+            entry_name: month.winner.entry_name,
+            manager: month.winner.player_name,
+            month_name: month.month_name,
+            points: month.winner.total_points,
+          };
+        }
+      }
+    } catch (e) {
+      console.error("Error computing best month:", e.message);
+    }
+
+    return {
+      current_gw: currentGw,
+      gws,
+      series,
+      records: {
+        highest_gw: highestGw,
+        lowest_gw: lowestGw,
+        weeks_at_top: weeksAtTop,
+        longest_streak: longestStreak,
+        biggest_lead: biggestLead,
+        best_month: bestMonth,
+      },
+    };
+  }
+
+  _storyEntryRef(s) {
+    return {
+      entry_id: s.entry_id,
+      entry_name: s.entry_name,
+      manager: s.manager,
+    };
+  }
+
   async getDraftRecap(leagueId) {
     const [choicesData, leagueData, playersMap, teamsMap] = await Promise.all([
       this.client.getDraftChoices(leagueId),

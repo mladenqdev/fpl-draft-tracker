@@ -190,6 +190,26 @@ app.get('/api/league/:leagueId/monthly', heavyEndpointLimiter, async (req, res) 
   }
 });
 
+// Season story (race chart + records) - fans out to entry histories
+app.get('/api/league/:leagueId/story', heavyEndpointLimiter, async (req, res) => {
+  const validation = validateLeagueId(req.params.leagueId);
+  if (!validation.valid) {
+    return res.status(400).json({ error: validation.error });
+  }
+
+  try {
+    const story = await cache.wrap(
+      `league:${validation.value}:story`,
+      () => processor.getSeasonStory(validation.value),
+      CACHE_TTL.SEASON_STORY
+    );
+    res.json(story);
+  } catch (e) {
+    console.error('Error getting season story:', e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
 app.get('/api/league/:leagueId/draft', async (req, res) => {
   const validation = validateLeagueId(req.params.leagueId);
   if (!validation.valid) {

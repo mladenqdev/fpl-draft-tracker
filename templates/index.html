@@ -93,6 +93,7 @@
           <nav class="sub-tabs standings-sub-tabs">
             <button class="sub-tab active" data-subtab="season">Season</button>
             <button class="sub-tab" data-subtab="monthly">Monthly</button>
+            <button class="sub-tab" data-subtab="race">Race</button>
             <button class="sub-tab" data-subtab="legacy">Legacy</button>
           </nav>
 
@@ -129,6 +130,21 @@
               <p class="empty-state">
                 Enter a league ID to load monthly statistics
               </p>
+            </div>
+          </div>
+
+          <!-- Race Sub-tab -->
+          <div id="race-subtab" class="subtab-content">
+            <div class="card">
+              <div class="card-header">
+                <h3>Season Race</h3>
+                <p class="card-subtitle">
+                  Cumulative points gameweek by gameweek
+                </p>
+              </div>
+              <div id="raceContainer">
+                <p class="empty-state">Load a league to see the season race</p>
+              </div>
             </div>
           </div>
 

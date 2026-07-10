@@ -40,6 +40,9 @@ class FPLDraftApp {
     this.predictionsDataLoaded = false;
     this.draftData = null;
     this.draftDataLoaded = false;
+    this.raceData = null;
+    this.raceDataLoaded = false;
+    this.raceMode = "total";
     this.playerDataCache = {};
     this.playerData = null;
     this.playerDataFilter = "available";
@@ -76,6 +79,7 @@ class FPLDraftApp {
     this.legacyContainer = document.getElementById("legacyContainer");
     this.benchStatsContainer = document.getElementById("benchStatsContainer");
     this.draftContainer = document.getElementById("draftContainer");
+    this.raceContainer = document.getElementById("raceContainer");
     this.inFormContainer = document.getElementById("inFormContainer");
     this.fixturesContainer = document.getElementById("fixturesContainer");
     this.predictionsContainer = document.getElementById("predictionsContainer");
@@ -465,7 +469,7 @@ class FPLDraftApp {
 
         // Handle standings sub-tabs
         if (mainTab === "standings" && subTab) {
-          const validStandingsSubTabs = ["season", "monthly", "legacy"];
+          const validStandingsSubTabs = ["season", "monthly", "race", "legacy"];
           if (validStandingsSubTabs.includes(subTab)) {
             this.currentStandingsSubTab = subTab;
             document
@@ -512,7 +516,7 @@ class FPLDraftApp {
       } else {
         this.switchTab(mainTab, false);
         if (mainTab === "standings" && subTab) {
-          const validStandingsSubTabs = ["season", "monthly", "legacy"];
+          const validStandingsSubTabs = ["season", "monthly", "race", "legacy"];
           if (validStandingsSubTabs.includes(subTab)) {
             this.switchStandingsSubTab(subTab, false);
           }
@@ -581,6 +585,8 @@ class FPLDraftApp {
     this.predictionsDataLoaded = false;
     this.draftData = null;
     this.draftDataLoaded = false;
+    this.raceData = null;
+    this.raceDataLoaded = false;
     this.playerDataCache = {}; // Clear player data cache
 
     this.showLoading(true);
@@ -634,6 +640,13 @@ class FPLDraftApp {
     // Trigger data loading based on current tab/subtab
     if (this.currentTab === "games") {
       this.loadGamesData();
+    }
+    if (
+      this.currentTab === "standings" &&
+      this.currentStandingsSubTab === "race" &&
+      !this.raceDataLoaded
+    ) {
+      this.loadRaceData();
     }
     if (this.currentTab === "stats") {
       this.loadStatsSubTabData(this.currentStatsSubTab);
@@ -854,6 +867,431 @@ class FPLDraftApp {
         </div>
       </div>
     `;
+  }
+
+  async loadRaceData() {
+    if (this.raceDataLoaded || !this.leagueId) return;
+
+    this.raceContainer.innerHTML = `
+      <div class="loading-stats">
+        <div class="spinner-small"></div>
+        <p>Loading season race...</p>
+      </div>
+    `;
+
+    try {
+      const response = await fetch(`/api/league/${this.leagueId}/story`);
+      if (!response.ok) throw new Error("Failed to load season race");
+
+      this.raceData = await response.json();
+      this.raceDataLoaded = true;
+      this.renderRace();
+    } catch (error) {
+      this.raceContainer.innerHTML = `
+        <p class="empty-state error-state">Failed to load season race: ${error.message}</p>
+      `;
+    }
+  }
+
+  // Fixed per-entry palette (validated for CVD + dark surface contrast)
+  static RACE_COLORS = ["#059669", "#d97706", "#7c3aed"];
+
+  raceSeriesColor(series) {
+    return FPLDraftApp.RACE_COLORS[
+      series.color_index % FPLDraftApp.RACE_COLORS.length
+    ];
+  }
+
+  renderRace() {
+    if (!this.raceData || !this.raceData.series?.length) {
+      this.raceContainer.innerHTML =
+        '<p class="empty-state">No race data available</p>';
+      return;
+    }
+
+    const legend = this.raceData.series
+      .map(
+        (s) => `
+        <span class="legend-chip">
+          <span class="legend-dot" style="background:${this.raceSeriesColor(
+            s
+          )}"></span>
+          ${this.escapeHtml(s.manager)}
+        </span>`
+      )
+      .join("");
+
+    this.raceContainer.innerHTML = `
+      <div class="race-controls">
+        <div class="race-toggle">
+          <button class="race-toggle-btn ${
+            this.raceMode === "total" ? "active" : ""
+          }" data-race-mode="total">Total points</button>
+          <button class="race-toggle-btn ${
+            this.raceMode === "gap" ? "active" : ""
+          }" data-race-mode="gap">Gap to leader</button>
+        </div>
+        <div class="race-legend">${legend}</div>
+      </div>
+      <div class="race-chart-wrap" id="raceChartWrap">
+        ${this.renderRaceChart()}
+        <div class="race-tooltip hidden" id="raceTooltip"></div>
+      </div>
+      ${this.renderRaceRecords()}
+    `;
+
+    this.setupRaceInteractions();
+  }
+
+  renderRaceChart() {
+    const { gws, series } = this.raceData;
+    const mode = this.raceMode;
+
+    // Chart geometry (viewBox coordinates)
+    const W = 800;
+    const H = 400;
+    const M = { top: 16, right: 118, bottom: 34, left: 52 };
+    const plotW = W - M.left - M.right;
+    const plotH = H - M.top - M.bottom;
+
+    // Values per mode: cumulative totals, or deficit to the leader (<= 0)
+    const leaderAt = gws.map((_, i) =>
+      Math.max(...series.map((s) => s.cumulative[i]))
+    );
+    const valueAt = (s, i) =>
+      mode === "total" ? s.cumulative[i] : s.cumulative[i] - leaderAt[i];
+
+    let minV = Infinity;
+    let maxV = -Infinity;
+    for (const s of series) {
+      gws.forEach((_, i) => {
+        const v = valueAt(s, i);
+        if (v < minV) minV = v;
+        if (v > maxV) maxV = v;
+      });
+    }
+    if (mode === "total") minV = 0;
+    if (mode === "gap") maxV = 0;
+    if (minV === maxV) maxV = minV + 1;
+
+    const x = (i) => M.left + (i / (gws.length - 1 || 1)) * plotW;
+    const y = (v) => M.top + (1 - (v - minV) / (maxV - minV)) * plotH;
+
+    // ~5 y ticks on round values
+    const rawStep = (maxV - minV) / 4;
+    const magnitude = Math.pow(10, Math.floor(Math.log10(rawStep)));
+    const step =
+      [1, 2, 2.5, 5, 10]
+        .map((m) => m * magnitude)
+        .find((s) => s >= rawStep) ?? rawStep;
+    const yTicks = [];
+    for (let v = Math.ceil(minV / step) * step; v <= maxV; v += step) {
+      yTicks.push(Math.round(v));
+    }
+
+    const gridLines = yTicks
+      .map(
+        (v) => `
+        <line x1="${M.left}" y1="${y(v)}" x2="${W - M.right}" y2="${y(
+          v
+        )}" class="race-grid" />
+        <text x="${M.left - 8}" y="${y(v) + 4}" class="race-axis-label" text-anchor="end">${v}</text>`
+      )
+      .join("");
+
+    const xTickGws = gws.filter(
+      (gw) => gw === 1 || gw % 5 === 0 || gw === gws.length
+    );
+    const xLabels = xTickGws
+      .map(
+        (gw) => `
+        <text x="${x(gw - 1)}" y="${
+          H - M.bottom + 20
+        }" class="race-axis-label" text-anchor="middle">${gw}</text>`
+      )
+      .join("");
+
+    const lines = series
+      .map((s) => {
+        const points = gws
+          .map((_, i) => `${x(i).toFixed(1)},${y(valueAt(s, i)).toFixed(1)}`)
+          .join(" ");
+        return `<polyline points="${points}" fill="none" stroke="${this.raceSeriesColor(
+          s
+        )}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />`;
+      })
+      .join("");
+
+    // Direct labels at line ends, nudged apart if they collide
+    const lastIdx = gws.length - 1;
+    const labelTargets = series
+      .map((s) => ({
+        series: s,
+        y: y(valueAt(s, lastIdx)),
+        value: valueAt(s, lastIdx),
+      }))
+      .sort((a, b) => a.y - b.y);
+    for (let i = 1; i < labelTargets.length; i++) {
+      if (labelTargets[i].y - labelTargets[i - 1].y < 16) {
+        labelTargets[i].y = labelTargets[i - 1].y + 16;
+      }
+    }
+    const endLabels = labelTargets
+      .map(
+        (t) => `
+        <circle cx="${x(lastIdx)}" cy="${y(
+          valueAt(t.series, lastIdx)
+        ).toFixed(1)}" r="3.5" fill="${this.raceSeriesColor(t.series)}" />
+        <text x="${x(lastIdx) + 10}" y="${t.y + 4}" class="race-end-label">
+          ${this.escapeHtml(t.series.manager.split(" ")[0])} ${t.value}
+        </text>`
+      )
+      .join("");
+
+    // Invisible hover columns + crosshair + hover dots
+    const colW = plotW / (gws.length - 1 || 1);
+    const hoverColumns = gws
+      .map((gw, i) => {
+        const cx = x(i);
+        const rectX = i === 0 ? M.left : cx - colW / 2;
+        const rectW =
+          i === 0 || i === gws.length - 1 ? colW / 2 : colW;
+        return `<rect x="${rectX.toFixed(1)}" y="${M.top}" width="${rectW.toFixed(
+          1
+        )}" height="${plotH}" fill="transparent" class="race-hover-col" data-gw-index="${i}" />`;
+      })
+      .join("");
+
+    const hoverDots = series
+      .map(
+        (s) => `
+        <circle r="4" class="race-hover-dot hidden" data-series="${
+          s.entry_id
+        }" fill="${this.raceSeriesColor(
+          s
+        )}" stroke="var(--bg-card)" stroke-width="2" />`
+      )
+      .join("");
+
+    return `
+      <svg viewBox="0 0 ${W} ${H}" class="race-chart" id="raceChart" role="img"
+           aria-label="Cumulative points race chart">
+        ${gridLines}
+        ${xLabels}
+        <text x="${M.left + plotW / 2}" y="${
+      H - 2
+    }" class="race-axis-label" text-anchor="middle">Gameweek</text>
+        <line id="raceCrosshair" x1="0" y1="${M.top}" x2="0" y2="${
+      M.top + plotH
+    }" class="race-crosshair hidden" />
+        ${lines}
+        ${endLabels}
+        ${hoverDots}
+        ${hoverColumns}
+      </svg>
+    `;
+  }
+
+  renderRaceRecords() {
+    const r = this.raceData.records ?? {};
+    const cards = [];
+
+    if (r.highest_gw) {
+      cards.push({
+        label: "🔥 Highest gameweek",
+        value: `${r.highest_gw.points} pts`,
+        detail: `${r.highest_gw.manager} · GW${r.highest_gw.gw}`,
+      });
+    }
+    if (r.lowest_gw) {
+      cards.push({
+        label: "🥶 Lowest gameweek",
+        value: `${r.lowest_gw.points} pts`,
+        detail: `${r.lowest_gw.manager} · GW${r.lowest_gw.gw}`,
+      });
+    }
+    if (r.weeks_at_top?.length) {
+      cards.push({
+        label: "👑 Weeks at #1",
+        value: `${r.weeks_at_top[0].manager.split(" ")[0]} — ${
+          r.weeks_at_top[0].count
+        }`,
+        detail: r.weeks_at_top
+          .map((w) => `${w.manager.split(" ")[0]}: ${w.count}`)
+          .join(" · "),
+      });
+    }
+    if (r.longest_streak) {
+      cards.push({
+        label: "📈 Longest GW-win streak",
+        value: `${r.longest_streak.length} in a row`,
+        detail: `${r.longest_streak.manager} · GW${r.longest_streak.start_gw}–${r.longest_streak.end_gw}`,
+      });
+    }
+    if (r.biggest_lead) {
+      cards.push({
+        label: "🚀 Biggest lead",
+        value: `${r.biggest_lead.gap} pts`,
+        detail: `${r.biggest_lead.manager} · GW${r.biggest_lead.gw}`,
+      });
+    }
+    if (r.best_month) {
+      cards.push({
+        label: "📅 Best month",
+        value: `${r.best_month.points} pts`,
+        detail: `${r.best_month.manager} · ${r.best_month.month_name}`,
+      });
+    }
+
+    if (!cards.length) return "";
+
+    return `
+      <div class="race-records-grid">
+        ${cards
+          .map(
+            (c) => `
+          <div class="record-card">
+            <div class="record-label">${c.label}</div>
+            <div class="record-value">${this.escapeHtml(c.value)}</div>
+            <div class="record-detail">${this.escapeHtml(c.detail)}</div>
+          </div>`
+          )
+          .join("")}
+      </div>
+    `;
+  }
+
+  setupRaceInteractions() {
+    // Mode toggle
+    this.raceContainer
+      .querySelectorAll(".race-toggle-btn")
+      .forEach((btn) => {
+        btn.addEventListener("click", () => {
+          if (this.raceMode === btn.dataset.raceMode) return;
+          this.raceMode = btn.dataset.raceMode;
+          this.renderRace();
+        });
+      });
+
+    // Hover crosshair + tooltip
+    const wrap = document.getElementById("raceChartWrap");
+    const svg = document.getElementById("raceChart");
+    const tooltip = document.getElementById("raceTooltip");
+    const crosshair = document.getElementById("raceCrosshair");
+    if (!wrap || !svg || !tooltip || !crosshair) return;
+
+    const { gws, series } = this.raceData;
+    const mode = this.raceMode;
+    const leaderAt = gws.map((_, i) =>
+      Math.max(...series.map((s) => s.cumulative[i]))
+    );
+
+    const showGw = (i, colRect) => {
+      const rows = series
+        .map((s) => ({
+          series: s,
+          value:
+            mode === "total"
+              ? s.cumulative[i]
+              : s.cumulative[i] - leaderAt[i],
+          gwPoints: s.gw_points[i],
+        }))
+        .sort((a, b) => b.value - a.value);
+
+      tooltip.innerHTML = `
+        <div class="race-tooltip-title">Gameweek ${gws[i]}</div>
+        ${rows
+          .map(
+            (row) => `
+          <div class="race-tooltip-row">
+            <span class="legend-dot" style="background:${this.raceSeriesColor(
+              row.series
+            )}"></span>
+            <span class="race-tooltip-name">${this.escapeHtml(
+              row.series.manager.split(" ")[0]
+            )}</span>
+            <span class="race-tooltip-value">${row.value}</span>
+            <span class="race-tooltip-gw-pts">(+${row.gwPoints})</span>
+          </div>`
+          )
+          .join("")}
+      `;
+      tooltip.classList.remove("hidden");
+
+      // Position tooltip near the hovered column, clamped to the wrapper
+      const wrapRect = wrap.getBoundingClientRect();
+      const colBox = colRect.getBoundingClientRect();
+      let left = colBox.left - wrapRect.left + colBox.width / 2 + 12;
+      if (left + tooltip.offsetWidth > wrapRect.width - 8) {
+        left = colBox.left - wrapRect.left - tooltip.offsetWidth - 12;
+      }
+      tooltip.style.left = `${Math.max(8, left)}px`;
+      tooltip.style.top = "24px";
+
+      // Crosshair + dots in SVG coordinates
+      const svgX =
+        52 + (i / (gws.length - 1 || 1)) * (800 - 52 - 118);
+      crosshair.setAttribute("x1", svgX);
+      crosshair.setAttribute("x2", svgX);
+      crosshair.classList.remove("hidden");
+
+      svg.querySelectorAll(".race-hover-dot").forEach((dot) => {
+        const s = series.find(
+          (sr) => String(sr.entry_id) === dot.dataset.series
+        );
+        if (!s) return;
+        const minMax = this._raceDomain(mode);
+        const v =
+          mode === "total" ? s.cumulative[i] : s.cumulative[i] - leaderAt[i];
+        const yPos =
+          16 + (1 - (v - minMax.min) / (minMax.max - minMax.min)) * (400 - 16 - 34);
+        dot.setAttribute("cx", svgX);
+        dot.setAttribute("cy", yPos);
+        dot.classList.remove("hidden");
+      });
+    };
+
+    const hide = () => {
+      tooltip.classList.add("hidden");
+      crosshair.classList.add("hidden");
+      svg
+        .querySelectorAll(".race-hover-dot")
+        .forEach((dot) => dot.classList.add("hidden"));
+    };
+
+    svg.querySelectorAll(".race-hover-col").forEach((col) => {
+      const i = parseInt(col.dataset.gwIndex, 10);
+      col.addEventListener("mouseenter", () => showGw(i, col));
+      col.addEventListener("click", (e) => {
+        e.stopPropagation();
+        showGw(i, col);
+      });
+    });
+    svg.addEventListener("mouseleave", hide);
+    document.addEventListener("click", (e) => {
+      if (!wrap.contains(e.target)) hide();
+    });
+  }
+
+  _raceDomain(mode) {
+    const { gws, series } = this.raceData;
+    const leaderAt = gws.map((_, i) =>
+      Math.max(...series.map((s) => s.cumulative[i]))
+    );
+    let min = Infinity;
+    let max = -Infinity;
+    for (const s of series) {
+      gws.forEach((_, i) => {
+        const v =
+          mode === "total" ? s.cumulative[i] : s.cumulative[i] - leaderAt[i];
+        if (v < min) min = v;
+        if (v > max) max = v;
+      });
+    }
+    if (mode === "total") min = 0;
+    if (mode === "gap") max = 0;
+    if (min === max) max = min + 1;
+    return { min, max };
   }
 
   renderStandings() {
@@ -1552,6 +1990,10 @@ class FPLDraftApp {
     // Update URL
     if (updateUrl) {
       this.updateUrl();
+    }
+
+    if (subTabName === "race" && !this.raceDataLoaded && this.leagueId) {
+      this.loadRaceData();
     }
   }
 

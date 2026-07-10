@@ -80,10 +80,16 @@ export class FPLDraftClient {
   }
 
   async getEntryHistory(entryId) {
-    const response = await this.client.get(
-      `${this.baseUrl}/entry/${entryId}/history`
+    return cache.wrap(
+      `entry:${entryId}:history`,
+      async () => {
+        const response = await this.client.get(
+          `${this.baseUrl}/entry/${entryId}/history`
+        );
+        return response.data;
+      },
+      CACHE_TTL.ENTRY_HISTORY
     );
-    return response.data;
   }
 
   async getGame() {
