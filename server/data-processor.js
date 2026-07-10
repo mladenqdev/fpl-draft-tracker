@@ -456,13 +456,192 @@ export class LeagueDataProcessor {
     };
   }
 
-  async getBenchPoints(leagueId) {
-    const leagueData = await this.client.getLeagueDetails(leagueId);
-    const leagueEntries = leagueData.league_entries ?? [];
-    const currentGw = await this.client.getCurrentGameweek();
-    const playersMap = await this.client.getPlayersMap();
+  async getTransactionsAnalysis(leagueId) {
+    const [transactionsData, leagueData, playersMap, teamsMap, currentGw] =
+      await Promise.all([
+        this.client.getTransactions(leagueId),
+        this.client.getLeagueDetails(leagueId),
+        this.client.getPlayersMap(),
+        this.client.getTeamsMap(),
+        this.client.getCurrentGameweek(),
+      ]);
 
-    // Pre-fetch all live event data in parallel (one request per gameweek)
+    const seasonPointsMap = await this._buildSeasonPointsMap(currentGw);
+
+    const entryLookup = {};
+    for (const entry of leagueData.league_entries ?? []) {
+      if (entry.entry_id) {
+        entryLookup[entry.entry_id] = {
+          entry_name: entry.entry_name ?? "Unknown",
+          manager: `${entry.player_first_name ?? ""} ${
+            entry.player_last_name ?? ""
+          }`.trim(),
+        };
+      }
+    }
+
+    const playerRef = (id) => {
+      const info = playersMap[id] ?? {};
+      return {
+        id,
+        name: info.web_name ?? "Unknown",
+        position: this._getPositionName(info.element_type),
+        team: teamsMap[info.team]?.short_name ?? "",
+      };
+    };
+
+    // Sum of a player's points over [fromGw, toGw], clamped to played GWs
+    const sumPoints = (playerId, fromGw, toGw) => {
+      let total = 0;
+      const start = Math.max(1, fromGw);
+      const end = Math.min(currentGw, toGw);
+      for (let gw = start; gw <= end; gw++) {
+        total += seasonPointsMap[gw]?.[playerId] ?? 0;
+      }
+      return total;
+    };
+
+    // Copy before sorting - cached data is shared (useClones: false)
+    const transactions = [...(transactionsData.transactions ?? [])];
+
+    // Chronological accepted transactions for the hindsight windows
+    const accepted = transactions
+      .filter((t) => t.result === "a")
+      .sort((a, b) => a.event - b.event || a.added.localeCompare(b.added));
+
+    // Ownership window: [pickup GW, GW before the same entry drops the player],
+    // else to the end of season. Same-GW pickup+drop = empty window (net 0).
+    const hindsight = accepted.map((t, idx) => {
+      let endGw = currentGw;
+      for (let j = idx + 1; j < accepted.length; j++) {
+        const later = accepted[j];
+        if (later.entry === t.entry && later.element_out === t.element_in) {
+          endGw = later.event - 1;
+          break;
+        }
+      }
+
+      const pointsIn =
+        endGw >= t.event ? sumPoints(t.element_in, t.event, endGw) : 0;
+      const pointsOut =
+        endGw >= t.event ? sumPoints(t.element_out, t.event, endGw) : 0;
+
+      return {
+        transaction_id: t.id,
+        entry_id: t.entry,
+        ...entryLookup[t.entry],
+        gw: t.event,
+        kind: t.kind,
+        player_in: playerRef(t.element_in),
+        player_out: playerRef(t.element_out),
+        start_gw: t.event,
+        end_gw: endGw,
+        points_in: pointsIn,
+        points_out: pointsOut,
+        net_gain: pointsIn - pointsOut,
+        points_after_drop: sumPoints(t.element_out, t.event, currentGw),
+      };
+    });
+
+    const netGainById = Object.fromEntries(
+      hindsight.map((h) => [h.transaction_id, h.net_gain])
+    );
+
+    const bestPickups = [...hindsight]
+      .sort((a, b) => b.net_gain - a.net_gain)
+      .slice(0, 5);
+    const worstDrops = [...hindsight]
+      .sort((a, b) => b.points_after_drop - a.points_after_drop)
+      .slice(0, 5);
+
+    // Per-manager aggregates
+    const managers = {};
+    for (const entryId of Object.keys(entryLookup)) {
+      managers[entryId] = {
+        entry_id: parseInt(entryId),
+        ...entryLookup[entryId],
+        total_moves: 0,
+        accepted: 0,
+        denied: 0,
+        waivers: 0,
+        waivers_accepted: 0,
+        waiver_success_rate: null,
+        busiest_gw: null,
+        busiest_gw_count: 0,
+        total_net_gain: 0,
+        gw_counts: {},
+      };
+    }
+
+    for (const t of transactions) {
+      const m = managers[t.entry];
+      if (!m) continue;
+      m.total_moves += 1;
+      if (t.result === "a") m.accepted += 1;
+      else m.denied += 1;
+      if (t.kind === "w") {
+        m.waivers += 1;
+        if (t.result === "a") m.waivers_accepted += 1;
+      }
+      m.gw_counts[t.event] = (m.gw_counts[t.event] ?? 0) + 1;
+    }
+    for (const h of hindsight) {
+      const m = managers[h.entry_id];
+      if (m) m.total_net_gain += h.net_gain;
+    }
+
+    const managersList = Object.values(managers)
+      .map((m) => {
+        m.waiver_success_rate =
+          m.waivers > 0
+            ? Math.round((m.waivers_accepted / m.waivers) * 100)
+            : null;
+        for (const [gw, count] of Object.entries(m.gw_counts)) {
+          if (
+            count > m.busiest_gw_count ||
+            (count === m.busiest_gw_count && parseInt(gw) < m.busiest_gw)
+          ) {
+            m.busiest_gw = parseInt(gw);
+            m.busiest_gw_count = count;
+          }
+        }
+        delete m.gw_counts;
+        return m;
+      })
+      .sort((a, b) => b.total_moves - a.total_moves);
+
+    // Feed: newest first
+    const feed = [...transactions]
+      .sort((a, b) => b.added.localeCompare(a.added))
+      .map((t) => ({
+        id: t.id,
+        gw: t.event,
+        added: t.added,
+        entry_id: t.entry,
+        ...entryLookup[t.entry],
+        kind: t.kind,
+        kind_label: t.kind === "w" ? "Waiver" : "Free Agent",
+        result: t.result,
+        accepted: t.result === "a",
+        player_in: playerRef(t.element_in),
+        player_out: playerRef(t.element_out),
+        net_gain: t.result === "a" ? netGainById[t.id] ?? null : null,
+      }));
+
+    return {
+      current_gw: currentGw,
+      managers: managersList,
+      best_pickups: bestPickups,
+      worst_drops: worstDrops,
+      feed,
+    };
+  }
+
+  /**
+   * Builds a lookup of gw -> playerId -> points for all played gameweeks
+   * (one live-event request per gameweek, fetched in parallel).
+   */
+  async _buildSeasonPointsMap(currentGw) {
     const gwRange = Array.from({ length: currentGw }, (_, i) => i + 1);
     const liveDataPromises = gwRange.map((gw) =>
       this.client
@@ -493,11 +672,21 @@ export class LeagueDataProcessor {
 
     const liveDataResults = await Promise.all(liveDataPromises);
 
-    // Build a lookup: gw -> playerId -> points
-    const liveDataCache = {};
+    const seasonPointsMap = {};
     for (const result of liveDataResults) {
-      liveDataCache[result.gw] = result.pointsMap;
+      seasonPointsMap[result.gw] = result.pointsMap;
     }
+    return seasonPointsMap;
+  }
+
+  async getBenchPoints(leagueId) {
+    const leagueData = await this.client.getLeagueDetails(leagueId);
+    const leagueEntries = leagueData.league_entries ?? [];
+    const currentGw = await this.client.getCurrentGameweek();
+    const playersMap = await this.client.getPlayersMap();
+
+    const gwRange = Array.from({ length: currentGw }, (_, i) => i + 1);
+    const liveDataCache = await this._buildSeasonPointsMap(currentGw);
 
     const getPlayerPoints = (playerId, gw) => {
       return liveDataCache[gw]?.[playerId] ?? 0;

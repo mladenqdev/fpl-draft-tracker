@@ -43,6 +43,9 @@ class FPLDraftApp {
     this.raceData = null;
     this.raceDataLoaded = false;
     this.raceMode = "total";
+    this.transfersData = null;
+    this.transfersDataLoaded = false;
+    this.transfersManagerFilter = null;
     this.playerDataCache = {};
     this.playerData = null;
     this.playerDataFilter = "available";
@@ -80,6 +83,7 @@ class FPLDraftApp {
     this.benchStatsContainer = document.getElementById("benchStatsContainer");
     this.draftContainer = document.getElementById("draftContainer");
     this.raceContainer = document.getElementById("raceContainer");
+    this.transfersContainer = document.getElementById("transfersContainer");
     this.inFormContainer = document.getElementById("inFormContainer");
     this.fixturesContainer = document.getElementById("fixturesContainer");
     this.predictionsContainer = document.getElementById("predictionsContainer");
@@ -497,6 +501,7 @@ class FPLDraftApp {
             "fixtures",
             "bench",
             "draft",
+            "transfers",
           ];
           if (validStatsSubTabs.includes(subTab)) {
             this.currentStatsSubTab = subTab;
@@ -529,6 +534,7 @@ class FPLDraftApp {
             "fixtures",
             "bench",
             "draft",
+            "transfers",
           ];
           if (validStatsSubTabs.includes(subTab)) {
             this.switchStatsSubTab(subTab, false);
@@ -587,6 +593,9 @@ class FPLDraftApp {
     this.draftDataLoaded = false;
     this.raceData = null;
     this.raceDataLoaded = false;
+    this.transfersData = null;
+    this.transfersDataLoaded = false;
+    this.transfersManagerFilter = null;
     this.playerDataCache = {}; // Clear player data cache
 
     this.showLoading(true);
@@ -678,6 +687,13 @@ class FPLDraftApp {
     }
     if (subTabName === "draft" && !this.draftDataLoaded && this.leagueId) {
       this.loadDraftData();
+    }
+    if (
+      subTabName === "transfers" &&
+      !this.transfersDataLoaded &&
+      this.leagueId
+    ) {
+      this.loadTransfersData();
     }
   }
 
@@ -1292,6 +1308,247 @@ class FPLDraftApp {
     if (mode === "gap") max = 0;
     if (min === max) max = min + 1;
     return { min, max };
+  }
+
+  async loadTransfersData() {
+    if (this.transfersDataLoaded || !this.leagueId) return;
+
+    this.transfersContainer.innerHTML = `
+      <div class="loading-stats">
+        <div class="spinner-small"></div>
+        <p>Loading transfer history... This may take a moment.</p>
+      </div>
+    `;
+
+    try {
+      const response = await fetch(
+        `/api/league/${this.leagueId}/transactions`
+      );
+      if (!response.ok) throw new Error("Failed to load transfer history");
+
+      this.transfersData = await response.json();
+      this.transfersDataLoaded = true;
+      this.renderTransfers();
+    } catch (error) {
+      this.transfersContainer.innerHTML = `
+        <p class="empty-state error-state">Failed to load transfer history: ${error.message}</p>
+      `;
+    }
+  }
+
+  renderTransfers() {
+    if (!this.transfersData || !this.transfersData.feed?.length) {
+      this.transfersContainer.innerHTML =
+        '<p class="empty-state">No transfers made in this league yet</p>';
+      return;
+    }
+
+    const { managers, best_pickups, worst_drops } = this.transfersData;
+    const bestPickup = best_pickups[0];
+    const worstDrop = worst_drops[0];
+    const mostActive = managers[0];
+
+    const summaryCards = `
+      <div class="draft-summary-grid">
+        ${
+          bestPickup
+            ? `
+        <div class="draft-summary-card steal">
+          <div class="draft-summary-label">💎 Best pickup</div>
+          <div class="draft-summary-value">${this.escapeHtml(
+            bestPickup.player_in.name
+          )}</div>
+          <div class="draft-summary-detail">
+            +${bestPickup.net_gain} pts vs ${this.escapeHtml(
+                bestPickup.player_out.name
+              )} (GW${bestPickup.start_gw}–${bestPickup.end_gw}) — ${this.escapeHtml(
+                bestPickup.manager
+              )}
+          </div>
+        </div>`
+            : ""
+        }
+        ${
+          worstDrop
+            ? `
+        <div class="draft-summary-card bust">
+          <div class="draft-summary-label">💀 Worst drop</div>
+          <div class="draft-summary-value">${this.escapeHtml(
+            worstDrop.player_out.name
+          )}</div>
+          <div class="draft-summary-detail">
+            ${worstDrop.points_after_drop} pts after being dropped in GW${
+                worstDrop.gw
+              } — ${this.escapeHtml(worstDrop.manager)}
+          </div>
+        </div>`
+            : ""
+        }
+        <div class="draft-summary-card">
+          <div class="draft-summary-label">🔄 Most active</div>
+          <div class="draft-summary-value">${this.escapeHtml(
+            mostActive.manager
+          )}</div>
+          <div class="draft-summary-detail">
+            ${managers
+              .map(
+                (m) =>
+                  `${this.escapeHtml(m.manager.split(" ")[0])}: ${
+                    m.total_moves
+                  }`
+              )
+              .join(" · ")} moves
+          </div>
+        </div>
+      </div>
+    `;
+
+    const managersTable = `
+      <div class="table-container">
+        <table class="standings-table transfers-table">
+          <thead>
+            <tr>
+              <th>Manager</th>
+              <th class="col-num">Moves</th>
+              <th class="col-num">Accepted</th>
+              <th class="col-num">Waiver %</th>
+              <th class="col-num">Net gain</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${managers
+              .map(
+                (m) => `
+              <tr>
+                <td><div class="team-name">${this.escapeHtml(
+                  m.manager
+                )}</div></td>
+                <td class="col-num">${m.total_moves}</td>
+                <td class="col-num">${m.accepted}</td>
+                <td class="col-num">${
+                  m.waiver_success_rate !== null
+                    ? m.waiver_success_rate + "%"
+                    : "—"
+                }</td>
+                <td class="col-num net-gain ${
+                  m.total_net_gain >= 0 ? "positive" : "negative"
+                }">${m.total_net_gain >= 0 ? "+" : ""}${m.total_net_gain}</td>
+              </tr>`
+              )
+              .join("")}
+          </tbody>
+        </table>
+      </div>
+    `;
+
+    const filterChips = `
+      <div class="manager-filter-chips">
+        <button class="filter-chip ${
+          this.transfersManagerFilter === null ? "active" : ""
+        }" data-manager-filter="all">All</button>
+        ${managers
+          .map(
+            (m) => `
+          <button class="filter-chip ${
+            this.transfersManagerFilter === m.entry_id ? "active" : ""
+          }" data-manager-filter="${m.entry_id}">${this.escapeHtml(
+              m.manager.split(" ")[0]
+            )}</button>`
+          )
+          .join("")}
+      </div>
+    `;
+
+    this.transfersContainer.innerHTML = `
+      ${summaryCards}
+      ${managersTable}
+      ${filterChips}
+      <div id="transfersFeed">${this.renderTransfersFeed()}</div>
+    `;
+
+    this.transfersContainer
+      .querySelectorAll(".filter-chip")
+      .forEach((chip) => {
+        chip.addEventListener("click", () => {
+          const value = chip.dataset.managerFilter;
+          this.transfersManagerFilter =
+            value === "all" ? null : parseInt(value, 10);
+          this.transfersContainer
+            .querySelectorAll(".filter-chip")
+            .forEach((c) => c.classList.toggle("active", c === chip));
+          document.getElementById("transfersFeed").innerHTML =
+            this.renderTransfersFeed();
+        });
+      });
+  }
+
+  renderTransfersFeed() {
+    const feed = this.transfersData.feed.filter(
+      (t) =>
+        this.transfersManagerFilter === null ||
+        t.entry_id === this.transfersManagerFilter
+    );
+
+    if (!feed.length) {
+      return '<p class="empty-state">No transfers for this manager</p>';
+    }
+
+    // Group by gameweek, newest first
+    const groups = [];
+    const groupByGw = {};
+    for (const item of feed) {
+      if (!groupByGw[item.gw]) {
+        groupByGw[item.gw] = { gw: item.gw, items: [] };
+        groups.push(groupByGw[item.gw]);
+      }
+      groupByGw[item.gw].items.push(item);
+    }
+    groups.sort((a, b) => b.gw - a.gw);
+
+    return groups
+      .map(
+        (group) => `
+      <div class="transfer-gw-group">
+        <div class="transfer-gw-header">Gameweek ${group.gw}</div>
+        ${group.items
+          .map(
+            (t) => `
+          <div class="transfer-item ${t.accepted ? "" : "transfer-denied"}">
+            <div class="transfer-item-header">
+              <span class="transfer-manager">${this.escapeHtml(
+                t.manager.split(" ")[0]
+              )}</span>
+              <span class="kind-badge ${
+                t.kind === "w" ? "kind-waiver" : "kind-fa"
+              }">${t.kind === "w" ? "W" : "FA"}</span>
+              ${
+                t.accepted
+                  ? t.net_gain !== null
+                    ? `<span class="net-gain ${
+                        t.net_gain >= 0 ? "positive" : "negative"
+                      }">${t.net_gain >= 0 ? "+" : ""}${t.net_gain}</span>`
+                    : ""
+                  : '<span class="transfer-denied-label">Denied</span>'
+              }
+            </div>
+            <div class="transfer-moves">
+              <span class="transfer-in">⬆ ${this.escapeHtml(
+                t.player_in.name
+              )} <span class="transfer-player-meta">${
+              t.player_in.position
+            } · ${t.player_in.team}</span></span>
+              <span class="transfer-out">⬇ ${this.escapeHtml(
+                t.player_out.name
+              )} <span class="transfer-player-meta">${
+              t.player_out.position
+            } · ${t.player_out.team}</span></span>
+            </div>
+          </div>`
+          )
+          .join("")}
+      </div>`
+      )
+      .join("");
   }
 
   renderStandings() {

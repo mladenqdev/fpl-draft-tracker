@@ -32,6 +32,8 @@ const CACHE_TTL = {
   PREDICTIONS: 10800,     // 3 hours - team predictions (based on weekly EP data)
   MONTHLY_STATS: 3600,    // 1 hour - monthly breakdown (historical data)
   SEASON_STORY: 3600,     // 1 hour - race chart + season records
+  TRANSACTIONS_RAW: 3600, // 1 hour - raw waiver/free-agent transaction log
+  TRANSACTIONS: 21600,    // 6 hours - transaction analysis (expensive, like bench)
 };
 
 class CacheManager {

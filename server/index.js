@@ -302,6 +302,26 @@ app.get('/api/league/:leagueId/bench', heavyEndpointLimiter, async (req, res) =>
   }
 });
 
+// Transactions analysis - heavy endpoint (full-season live data fan-out)
+app.get('/api/league/:leagueId/transactions', heavyEndpointLimiter, async (req, res) => {
+  const validation = validateLeagueId(req.params.leagueId);
+  if (!validation.valid) {
+    return res.status(400).json({ error: validation.error });
+  }
+
+  try {
+    const data = await cache.wrap(
+      `league:${validation.value}:transactions`,
+      () => processor.getTransactionsAnalysis(validation.value),
+      CACHE_TTL.TRANSACTIONS
+    );
+    res.json(data);
+  } catch (e) {
+    console.error('Error getting transactions:', e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
 app.get('/api/players/in-form', async (req, res) => {
   const numGws = validatePositiveInt(req.query.gws, 1, 10, 5);
   const topN = validatePositiveInt(req.query.top, 1, 50, 10);
