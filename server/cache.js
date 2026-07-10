@@ -14,6 +14,7 @@ const CACHE_TTL = {
   
   // League data
   LEAGUE_DETAILS: 3600,   // 1 hour - league standings (changes weekly)
+  ELEMENT_STATUS: 900,    // 15 minutes - player ownership in league (changes on waivers)
   
   // Live/dynamic data
   LIVE_DATA: 30,          // 30 seconds - live scores during games (FPL updates every 30s)

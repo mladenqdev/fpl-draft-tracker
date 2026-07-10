@@ -321,28 +321,31 @@ app.get('/api/players/data', async (req, res) => {
   
   try {
     const result = await cache.wrap(
-      'players:data',
+      `players:data:${leagueIdValue ?? 'none'}`,
       async () => {
         const players = await client.getAllPlayersData();
         const currentGw = await client.getCurrentGameweek();
-        
-        // Get owned player IDs if league is specified
+
+        // Get ownership info if league is specified
         let ownedPlayerIds = [];
+        let ownedBy = {};
         if (leagueIdValue) {
-          const ownedSet = await client.getOwnedPlayersInLeague(leagueIdValue);
-          ownedPlayerIds = Array.from(ownedSet);
+          const ownership = await client.getOwnedPlayersInLeague(leagueIdValue);
+          ownedPlayerIds = Array.from(ownership.ownedFplIds);
+          ownedBy = ownership.ownedBy;
         }
-        
+
         return {
           current_gw: currentGw,
           next_gw: currentGw + 1,
           players,
-          owned_player_ids: ownedPlayerIds
+          owned_player_ids: ownedPlayerIds,
+          owned_by: ownedBy
         };
       },
       CACHE_TTL.PLAYER_DATA
     );
-    
+
     res.json(result);
   } catch (e) {
     console.error('Error getting player data:', e.message);

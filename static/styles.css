@@ -3713,3 +3713,35 @@ body {
   font-weight: 600;
   color: var(--text-primary);
 }
+
+/* ============== PLAYER DATA: SHOW MORE + OWNED CHIP ============== */
+.show-more-btn {
+  display: block;
+  margin: 16px auto 4px;
+  padding: 10px 24px;
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  font-family: var(--font-family);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.show-more-btn:hover {
+  color: var(--accent-secondary);
+  border-color: var(--accent-secondary);
+}
+
+.owned-chip {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  padding: 1px 8px;
+  white-space: nowrap;
+}

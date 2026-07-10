@@ -46,6 +46,19 @@ export class FPLDraftClient {
     );
   }
 
+  async getElementStatus(leagueId) {
+    return cache.wrap(
+      `league:${leagueId}:element-status`,
+      async () => {
+        const response = await this.client.get(
+          `${this.baseUrl}/league/${leagueId}/element-status`
+        );
+        return response.data;
+      },
+      CACHE_TTL.ELEMENT_STATUS
+    );
+  }
+
   async getEntryEvent(entryId, eventId) {
     const response = await this.client.get(
       `${this.baseUrl}/entry/${entryId}/event/${eventId}`
@@ -274,15 +287,16 @@ export class FPLDraftClient {
   }
 
   async getOwnedPlayersInLeague(leagueId) {
-    const leagueData = await this.getLeagueDetails(leagueId);
-    const leagueEntries = leagueData.league_entries ?? [];
-    const currentGw = await this.getCurrentGameweek();
+    // element-status is the authoritative ownership source: one request,
+    // covers every owned player regardless of lineup
+    const [statusData, leagueData, draftPlayersMap, fplData] =
+      await Promise.all([
+        this.getElementStatus(leagueId),
+        this.getLeagueDetails(leagueId),
+        this.getPlayersMap(),
+        this.getFplBootstrap(),
+      ]);
 
-    // Get Draft player data (these use Draft IDs)
-    const draftPlayersMap = await this.getPlayersMap();
-
-    // Get FPL player data (these use FPL IDs)
-    const fplData = await this.getFplBootstrap();
     const fplPlayers = fplData.elements ?? [];
 
     // Create a map: "web_name|team_id" -> FPL ID
@@ -297,64 +311,46 @@ export class FPLDraftClient {
       }
     }
 
-    const ownedFplIds = new Set();
-
-    console.log(
-      `[DEBUG] Fetching owned players for league ${leagueId}, GW ${currentGw}`
-    );
-
-    const fetchPromises = leagueEntries
-      .filter((entry) => entry.entry_id)
-      .map((entry) =>
-        this.getEntryEvent(entry.entry_id, currentGw)
-          .then((eventData) => {
-            const picks = eventData.picks ?? [];
-            return {
-              success: true,
-              picks,
-            };
-          })
-          .catch((e) => {
-            console.error(
-              `Error fetching picks for entry ${entry.entry_id}:`,
-              e.message
-            );
-            return { success: false };
-          })
-      );
-
-    const results = await Promise.all(fetchPromises);
-
-    for (const result of results) {
-      if (result.success) {
-        for (const pick of result.picks) {
-          const draftPlayerId = pick.element;
-          if (!draftPlayerId) continue;
-
-          // Get player info from Draft API
-          const draftPlayerInfo = draftPlayersMap[draftPlayerId];
-          if (!draftPlayerInfo) continue;
-
-          const playerName = (draftPlayerInfo.web_name || "")
-            .toLowerCase()
-            .trim();
-          const team = draftPlayerInfo.team;
-
-          // Map to FPL ID using player name + team
-          const key = `${playerName}|${team}`;
-          const fplId = keyToFplId[key];
-
-          if (fplId) {
-            ownedFplIds.add(fplId);
-          } else {
-            console.log(
-              `[DEBUG] Could not map: ${draftPlayerInfo.web_name} (${draftPlayerInfo.team}) - Draft ID: ${draftPlayerId}`
-            );
-          }
-        }
+    // element_status.owner is the FPL entry_id (matches league_entries[].entry_id)
+    const entryById = {};
+    for (const entry of leagueData.league_entries ?? []) {
+      if (entry.entry_id) {
+        entryById[entry.entry_id] = {
+          entry_id: entry.entry_id,
+          entry_name: entry.entry_name ?? "",
+          manager: `${entry.player_first_name ?? ""} ${
+            entry.player_last_name ?? ""
+          }`.trim(),
+        };
       }
     }
 
-    return ownedFplIds;
+    const ownedFplIds = new Set();
+    const ownedBy = {};
+
+    for (const row of statusData.element_status ?? []) {
+      if (row.owner === null || row.owner === undefined) continue;
+
+      const draftPlayerInfo = draftPlayersMap[row.element];
+      if (!draftPlayerInfo) continue;
+
+      const playerName = (draftPlayerInfo.web_name || "").toLowerCase().trim();
+      const key = `${playerName}|${draftPlayerInfo.team}`;
+      const fplId = keyToFplId[key];
+
+      if (fplId) {
+        ownedFplIds.add(fplId);
+        const owner = entryById[row.owner];
+        if (owner) {
+          ownedBy[fplId] = owner;
+        }
+      } else {
+        console.log(
+          `[DEBUG] Could not map: ${draftPlayerInfo.web_name} (${draftPlayerInfo.team}) - Draft ID: ${row.element}`
+        );
+      }
+    }
+
+    return { ownedFplIds, ownedBy };
   }
 }

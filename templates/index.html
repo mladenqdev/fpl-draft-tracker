@@ -361,8 +361,7 @@
       const standalone =
         navigator.standalone ||
         window.matchMedia("(display-mode: standalone)").matches;
-      if (standalone || true) {
-        // Enable for all for testing
+      if (standalone) {
         PullToRefresh.init({
           mainElement: "body",
           onRefresh() {

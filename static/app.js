@@ -42,6 +42,7 @@ class FPLDraftApp {
     this.playerData = null;
     this.playerDataFilter = "available";
     this.playerSortBy = "ep_next";
+    this.playerDisplayLimit = 20;
     this.playerPositionFilters = [];
     // Temporary filter state (for modal)
     this.tempPlayerSortBy = "ep_next";
@@ -50,6 +51,7 @@ class FPLDraftApp {
     // Games tab state
     this.gamesData = null;
     this.selectedGw = null;
+    this.gamesCache = {};
 
     // Live tab state
     this.liveData = null;
@@ -133,6 +135,14 @@ class FPLDraftApp {
       // Close modal when clicking outside
       if (e.target.id === "filtersModal") {
         this.closeFiltersModal();
+      }
+    });
+
+    // Show more players button
+    document.addEventListener("click", (e) => {
+      if (e.target.closest("#showMorePlayers")) {
+        this.playerDisplayLimit += 20;
+        this.renderPlayerData();
       }
     });
 
@@ -619,24 +629,32 @@ class FPLDraftApp {
       this.loadGamesData();
     }
     if (this.currentTab === "stats") {
-      if (this.currentStatsSubTab === "playerdata") {
-        this.loadPlayerData();
-      }
-      if (this.currentStatsSubTab === "teamep" && !this.predictionsDataLoaded) {
-        this.loadTeamPredictionsData();
-      }
-      if (this.currentStatsSubTab === "inform" && !this.inFormDataLoaded) {
-        this.loadInFormData();
-      }
-      if (this.currentStatsSubTab === "fixtures" && !this.fixturesDataLoaded) {
-        this.loadFixturesData();
-      }
-      if (this.currentStatsSubTab === "bench" && !this.benchDataLoaded) {
-        this.loadBenchData();
-      }
+      this.loadStatsSubTabData(this.currentStatsSubTab);
     }
     if (this.currentTab === "live") {
       this.initLiveTab();
+    }
+  }
+
+  loadStatsSubTabData(subTabName) {
+    if (subTabName === "playerdata") {
+      this.loadPlayerData();
+    }
+    if (
+      subTabName === "teamep" &&
+      !this.predictionsDataLoaded &&
+      this.leagueId
+    ) {
+      this.loadTeamPredictionsData();
+    }
+    if (subTabName === "inform" && !this.inFormDataLoaded) {
+      this.loadInFormData();
+    }
+    if (subTabName === "fixtures" && !this.fixturesDataLoaded) {
+      this.loadFixturesData();
+    }
+    if (subTabName === "bench" && !this.benchDataLoaded && this.leagueId) {
+      this.loadBenchData();
     }
   }
 
@@ -755,6 +773,15 @@ class FPLDraftApp {
   }
 
   async loadGamesData(gw = null) {
+    // Serve non-current gameweeks from the client cache (current GW stays live)
+    if (gw && this.gamesCache[gw]) {
+      this.gamesData = this.gamesCache[gw];
+      this.selectedGw = this.gamesData.selected_gw;
+      this.renderGames();
+      this.renderDeadlines();
+      return;
+    }
+
     this.gamesContainer.innerHTML = `
       <div class="loading-stats">
         <div class="spinner-small"></div>
@@ -769,6 +796,10 @@ class FPLDraftApp {
 
       this.gamesData = await response.json();
       this.selectedGw = this.gamesData.selected_gw;
+
+      if (this.gamesData.selected_gw !== this.gamesData.current_gw) {
+        this.gamesCache[this.gamesData.selected_gw] = this.gamesData;
+      }
 
       this.renderGames();
       this.renderDeadlines();
@@ -1315,9 +1346,9 @@ class FPLDraftApp {
       this.loadGamesData();
     }
 
-    // Lazy load player EP data when stats tab is selected
+    // Lazy load data for the active stats sub-tab
     if (tabName === "stats") {
-      this.loadPlayerData();
+      this.loadStatsSubTabData(this.currentStatsSubTab);
     }
 
     // Initialize live tab when selected
@@ -1374,25 +1405,7 @@ class FPLDraftApp {
     }
 
     // Load data when switching to sub-tabs
-    if (subTabName === "playerdata") {
-      this.loadPlayerData();
-    }
-    if (
-      subTabName === "teamep" &&
-      !this.predictionsDataLoaded &&
-      this.leagueId
-    ) {
-      this.loadTeamPredictionsData();
-    }
-    if (subTabName === "inform" && !this.inFormDataLoaded) {
-      this.loadInFormData();
-    }
-    if (subTabName === "fixtures" && !this.fixturesDataLoaded) {
-      this.loadFixturesData();
-    }
-    if (subTabName === "bench" && !this.benchDataLoaded && this.leagueId) {
-      this.loadBenchData();
-    }
+    this.loadStatsSubTabData(subTabName);
   }
 
   async loadPlayerData() {
@@ -1437,6 +1450,7 @@ class FPLDraftApp {
     if (this.playerDataFilter === filter) return;
 
     this.playerDataFilter = filter;
+    this.playerDisplayLimit = 20;
 
     document.querySelectorAll(".player-data-filter-tab").forEach((tab) => {
       tab.classList.toggle("active", tab.dataset.filter === filter);
@@ -1532,6 +1546,7 @@ class FPLDraftApp {
   applyFilters() {
     // Apply the temporary filters to actual state
     this.playerSortBy = this.tempPlayerSortBy;
+    this.playerDisplayLimit = 20;
 
     // Re-render with new filters
     this.renderPlayerData();
@@ -1623,8 +1638,8 @@ class FPLDraftApp {
     // Sort by selected metric
     players = this.sortPlayers(players, sortBy);
 
-    // Show up to 5 results
-    players = players.slice(0, 5);
+    const totalFiltered = players.length;
+    players = players.slice(0, this.playerDisplayLimit);
 
     if (players.length === 0) {
       this.playerDataResults.innerHTML = `
@@ -1632,6 +1647,12 @@ class FPLDraftApp {
       `;
       return;
     }
+
+    const remaining = totalFiltered - players.length;
+    const showMoreBtn =
+      remaining > 0
+        ? `<button class="load-stats-btn show-more-btn" id="showMorePlayers">Show more (${remaining} remaining)</button>`
+        : "";
 
     this.playerDataResults.innerHTML = `
       <div class="player-ep-list">
@@ -1641,6 +1662,7 @@ class FPLDraftApp {
           )
           .join("")}
       </div>
+      ${showMoreBtn}
     `;
   }
 
@@ -1735,6 +1757,17 @@ class FPLDraftApp {
     // Highlight based on rank (top 2 get highlight)
     const epClass = rank && rank <= 2 ? "ep-high" : "";
 
+    // Show owner chip in "All Players" view
+    const owner =
+      this.playerDataFilter === "all"
+        ? this.playerData?.owned_by?.[player.id]
+        : null;
+    const ownedChip = owner
+      ? `<span class="owned-chip">Owned by ${this.escapeHtml(
+          owner.manager
+        )}</span>`
+      : "";
+
     return `
       <div class="player-ep-row ${epClass}">
         ${rank ? `<span class="ep-rank">${rank}</span>` : ""}
@@ -1745,6 +1778,7 @@ class FPLDraftApp {
           <span class="ep-player-meta">
             <span class="ep-pos ${posClass}">${player.position}</span>
             <span class="ep-team">${player.team}</span>
+            ${ownedChip}
           </span>
         </div>
         <span class="ep-points">${displayValue}</span>
@@ -1752,9 +1786,10 @@ class FPLDraftApp {
     `;
   }
 
-  handlePlayerSearch(query) {
+  handlePlayerSearch() {
     if (!this.playerData) return;
-    this.renderPlayerData(query);
+    this.playerDisplayLimit = 20;
+    this.renderPlayerData();
   }
 
   renderPredictions() {
