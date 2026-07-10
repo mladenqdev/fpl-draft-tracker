@@ -341,12 +341,18 @@ export class LeagueDataProcessor {
   }
 
   async getDraftRecap(leagueId) {
-    const [choicesData, leagueData, playersMap, teamsMap] = await Promise.all([
-      this.client.getDraftChoices(leagueId),
-      this.client.getLeagueDetails(leagueId),
-      this.client.getPlayersMap(),
-      this.client.getTeamsMap(),
-    ]);
+    const [choicesData, leagueData, playersMap, teamsMap, currentGw] =
+      await Promise.all([
+        this.client.getDraftChoices(leagueId),
+        this.client.getLeagueDetails(leagueId),
+        this.client.getPlayersMap(),
+        this.client.getTeamsMap(),
+        this.client.getCurrentGameweek(),
+      ]);
+
+    // Steal/bust verdicts need a decent sample - unlock at mid-season
+    const HINDSIGHT_MIN_GW = 19;
+    const hindsightAvailable = currentGw >= HINDSIGHT_MIN_GW;
 
     // Copy before sorting - cached data is shared (useClones: false).
     // "index" is the overall pick number (1..45); "pick" is within-round.
@@ -405,14 +411,18 @@ export class LeagueDataProcessor {
       };
     });
 
-    const byValueDesc = [...picks].sort((a, b) => b.value - a.value);
-    const steals = byValueDesc.filter((p) => p.value > 0).slice(0, 3);
-    const busts = byValueDesc
-      .filter((p) => p.value < 0)
-      .slice(-3)
-      .reverse();
-    steals.forEach((p) => (p.is_steal = true));
-    busts.forEach((p) => (p.is_bust = true));
+    let steals = [];
+    let busts = [];
+    if (hindsightAvailable) {
+      const byValueDesc = [...picks].sort((a, b) => b.value - a.value);
+      steals = byValueDesc.filter((p) => p.value > 0).slice(0, 3);
+      busts = byValueDesc
+        .filter((p) => p.value < 0)
+        .slice(-3)
+        .reverse();
+      steals.forEach((p) => (p.is_steal = true));
+      busts.forEach((p) => (p.is_bust = true));
+    }
 
     // Per-manager summary, in draft order (round 1 pick order)
     const managerOrder = [];
@@ -449,6 +459,9 @@ export class LeagueDataProcessor {
 
     return {
       league_id: leagueId,
+      current_gw: currentGw,
+      hindsight_available: hindsightAvailable,
+      hindsight_from_gw: HINDSIGHT_MIN_GW,
       managers: managersList,
       steals,
       busts,

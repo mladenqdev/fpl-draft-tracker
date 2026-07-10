@@ -16,6 +16,7 @@ const CACHE_TTL = {
   LEAGUE_DETAILS: 3600,   // 1 hour - league standings (changes weekly)
   ELEMENT_STATUS: 900,    // 15 minutes - player ownership in league (changes on waivers)
   DRAFT_CHOICES: 86400,   // 24 hours - draft picks (immutable after draft day)
+  DRAFT_RECAP: 3600,      // 1 hour - computed recap (season points move weekly)
   
   // Live/dynamic data
   LIVE_DATA: 30,          // 30 seconds - live scores during games (FPL updates every 30s)

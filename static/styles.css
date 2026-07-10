@@ -3723,27 +3723,7 @@ body {
   color: var(--text-primary);
 }
 
-/* ============== PLAYER DATA: SHOW MORE + OWNED CHIP ============== */
-.show-more-btn {
-  display: block;
-  margin: 16px auto 4px;
-  padding: 10px 24px;
-  background: var(--bg-secondary);
-  color: var(--text-secondary);
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  font-family: var(--font-family);
-  font-size: 14px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.show-more-btn:hover {
-  color: var(--accent-secondary);
-  border-color: var(--accent-secondary);
-}
-
+/* ============== PLAYER DATA: OWNED CHIP ============== */
 .owned-chip {
   font-size: 11px;
   font-weight: 500;
@@ -4072,8 +4052,61 @@ body {
 }
 
 /* ============== TRANSFERS ============== */
+.transfers-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.transfers-table th,
+.transfers-table td {
+  padding: 14px 20px;
+}
+
+.transfers-table th {
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-weight: 500;
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.transfers-table th:first-child,
+.transfers-table td:first-child {
+  text-align: left;
+}
+
+.transfers-table td:first-child .team-name {
+  white-space: nowrap;
+}
+
 .transfers-table .col-num {
   text-align: right;
+  white-space: nowrap;
+}
+
+.transfers-table tbody tr {
+  border-bottom: 1px solid var(--border-color);
+}
+
+.transfers-table tbody tr:last-child {
+  border-bottom: none;
+}
+
+@media (max-width: 768px) {
+  .transfers-table th,
+  .transfers-table td {
+    padding: 12px 10px;
+    font-size: 13px;
+  }
+
+  /* Drop the Accepted column on mobile to give manager names room */
+  .transfers-table th:nth-child(3),
+  .transfers-table td:nth-child(3) {
+    display: none;
+  }
 }
 
 .net-gain.positive {

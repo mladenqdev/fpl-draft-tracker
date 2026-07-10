@@ -220,7 +220,7 @@ app.get('/api/league/:leagueId/draft', async (req, res) => {
     const recap = await cache.wrap(
       `league:${validation.value}:draft`,
       () => processor.getDraftRecap(validation.value),
-      CACHE_TTL.DRAFT_CHOICES
+      CACHE_TTL.DRAFT_RECAP
     );
     res.json(recap);
   } catch (e) {

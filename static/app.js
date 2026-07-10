@@ -50,7 +50,6 @@ class FPLDraftApp {
     this.playerData = null;
     this.playerDataFilter = "available";
     this.playerSortBy = "ep_next";
-    this.playerDisplayLimit = 20;
     this.playerPositionFilters = [];
     // Temporary filter state (for modal)
     this.tempPlayerSortBy = "ep_next";
@@ -146,14 +145,6 @@ class FPLDraftApp {
       // Close modal when clicking outside
       if (e.target.id === "filtersModal") {
         this.closeFiltersModal();
-      }
-    });
-
-    // Show more players button
-    document.addEventListener("click", (e) => {
-      if (e.target.closest("#showMorePlayers")) {
-        this.playerDisplayLimit += 20;
-        this.renderPlayerData();
       }
     });
 
@@ -762,6 +753,18 @@ class FPLDraftApp {
 
     const summaryCards = `
       <div class="draft-summary-grid">
+        ${
+          !this.draftData.hindsight_available
+            ? `
+        <div class="draft-summary-card">
+          <div class="draft-summary-label">💎💀 Steals & Busts</div>
+          <div class="draft-summary-detail">
+            Unlock after GW${this.draftData.hindsight_from_gw} — once enough of
+            the season has been played to judge the picks
+          </div>
+        </div>`
+            : ""
+        }
         ${
           topSteal
             ? `
@@ -1405,7 +1408,7 @@ class FPLDraftApp {
 
     const managersTable = `
       <div class="table-container">
-        <table class="standings-table transfers-table">
+        <table class="transfers-table">
           <thead>
             <tr>
               <th>Manager</th>
@@ -2323,7 +2326,6 @@ class FPLDraftApp {
     if (this.playerDataFilter === filter) return;
 
     this.playerDataFilter = filter;
-    this.playerDisplayLimit = 20;
 
     document.querySelectorAll(".player-data-filter-tab").forEach((tab) => {
       tab.classList.toggle("active", tab.dataset.filter === filter);
@@ -2419,7 +2421,6 @@ class FPLDraftApp {
   applyFilters() {
     // Apply the temporary filters to actual state
     this.playerSortBy = this.tempPlayerSortBy;
-    this.playerDisplayLimit = 20;
 
     // Re-render with new filters
     this.renderPlayerData();
@@ -2511,8 +2512,8 @@ class FPLDraftApp {
     // Sort by selected metric
     players = this.sortPlayers(players, sortBy);
 
-    const totalFiltered = players.length;
-    players = players.slice(0, this.playerDisplayLimit);
+    // Show up to 20 results
+    players = players.slice(0, 20);
 
     if (players.length === 0) {
       this.playerDataResults.innerHTML = `
@@ -2520,12 +2521,6 @@ class FPLDraftApp {
       `;
       return;
     }
-
-    const remaining = totalFiltered - players.length;
-    const showMoreBtn =
-      remaining > 0
-        ? `<button class="load-stats-btn show-more-btn" id="showMorePlayers">Show more (${remaining} remaining)</button>`
-        : "";
 
     this.playerDataResults.innerHTML = `
       <div class="player-ep-list">
@@ -2535,7 +2530,6 @@ class FPLDraftApp {
           )
           .join("")}
       </div>
-      ${showMoreBtn}
     `;
   }
 
@@ -2661,7 +2655,6 @@ class FPLDraftApp {
 
   handlePlayerSearch() {
     if (!this.playerData) return;
-    this.playerDisplayLimit = 20;
     this.renderPlayerData();
   }
 
