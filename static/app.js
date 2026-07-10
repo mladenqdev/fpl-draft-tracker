@@ -65,7 +65,8 @@ class FPLDraftApp {
     // Live tab state
     this.liveData = null;
     this.liveEntryId = null;
-    this.livePollingInterval = null;
+    this.livePollTimer = null;
+    this.livePollIsInterval = false;
     this.lastLivePoints = {};
 
     this.init();
@@ -187,6 +188,16 @@ class FPLDraftApp {
     // Scroll hints (fade + chevron) for horizontally scrollable sub-tabs
     this.setupSubTabScrollHints();
 
+    // Pause live polling while the app is backgrounded (PWA battery/data);
+    // refresh immediately on return
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        this.stopLivePolling();
+      } else if (this.currentTab === "live" && this.liveEntryId) {
+        this.refreshLiveData();
+      }
+    });
+
     // Legacy data is static, render it once up front
     this.renderLegacy();
 
@@ -272,11 +283,7 @@ class FPLDraftApp {
       ? `${player.minutes}'`
       : "Not started";
 
-    const opponent = player.opponent
-      ? `${player.opponent_name || player.opponent} (${
-          player.is_home ? "H" : "A"
-        })`
-      : "-";
+    const opponent = player.opponent_label ?? "-";
 
     // Build stats array - only show relevant ones
     const stats = [];
@@ -3297,6 +3304,7 @@ class FPLDraftApp {
   async loadLiveData() {
     if (!this.leagueId || !this.liveEntryId) return;
 
+    this.stopLivePolling();
     this.showLiveSpinner();
     try {
       const response = await fetch(
@@ -3308,11 +3316,7 @@ class FPLDraftApp {
       this.liveData = data;
       this.renderPitch();
       this.updateLiveStatus(true);
-
-      // Only start polling if there are games scheduled today
-      if (this.hasGamesToday()) {
-        this.startLivePolling();
-      }
+      this.scheduleLivePolling();
     } catch (error) {
       console.error("Error loading live data:", error);
       document.getElementById("livePitchContainer").innerHTML = `
@@ -3324,28 +3328,62 @@ class FPLDraftApp {
     }
   }
 
-  hasGamesToday() {
-    if (!this.liveData) return false;
-
-    // Check if there are any fixtures scheduled for this gameweek
-    const hasFixtures = this.liveData.has_fixtures === true;
-
-    return hasFixtures;
-  }
-
-  startLivePolling() {
+  // Decides when the next refresh happens based on the gameweek's fixtures:
+  // live game -> 30s; kickoff within 45min -> 2min; kickoff later -> one-shot
+  // wake-up at kickoff-45min; everything finished or no fixtures -> no polling.
+  scheduleLivePolling() {
     this.stopLivePolling();
 
-    // Poll every 30 seconds
-    this.livePollingInterval = setInterval(() => {
+    const status = this.liveData?.live_status;
+    if (!status || !status.has_fixtures_scheduled) return;
+    if (status.all_finished) return;
+
+    const entryAtSchedule = this.liveEntryId;
+    const refresh = () => {
+      if (this.liveEntryId !== entryAtSchedule) {
+        this.stopLivePolling();
+        return;
+      }
       this.refreshLiveData();
-    }, 30000);
+    };
+
+    if (status.live) {
+      this.livePollTimer = setInterval(refresh, 30000);
+      this.livePollIsInterval = true;
+      return;
+    }
+
+    if (status.next_kickoff) {
+      const msToKickoff = new Date(status.next_kickoff).getTime() - Date.now();
+      if (msToKickoff <= 45 * 60 * 1000) {
+        this.livePollTimer = setInterval(refresh, 120000);
+        this.livePollIsInterval = true;
+      } else {
+        this.livePollTimer = setTimeout(refresh, msToKickoff - 45 * 60 * 1000);
+        this.livePollIsInterval = false;
+      }
+    }
+  }
+
+  scheduleLiveRetry() {
+    // Connection problem - retry slowly until it recovers
+    this.stopLivePolling();
+    const entryAtSchedule = this.liveEntryId;
+    this.livePollTimer = setTimeout(() => {
+      if (this.liveEntryId === entryAtSchedule) this.refreshLiveData();
+    }, 120000);
+    this.livePollIsInterval = false;
   }
 
   stopLivePolling() {
-    if (this.livePollingInterval) {
-      clearInterval(this.livePollingInterval);
-      this.livePollingInterval = null;
+    if (this.livePollTimer) {
+      if (this.livePollIsInterval) {
+        clearInterval(this.livePollTimer);
+      } else {
+        clearTimeout(this.livePollTimer);
+      }
+      this.livePollTimer = null;
+      this.livePollIsInterval = false;
     }
   }
 
@@ -3367,7 +3405,7 @@ class FPLDraftApp {
       const response = await fetch(
         `/api/league/${this.leagueId}/live/${this.liveEntryId}`
       );
-      if (!response.ok) return;
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
       const data = await response.json();
 
@@ -3377,8 +3415,12 @@ class FPLDraftApp {
       this.liveData = data;
       this.renderPitch(changes);
       this.updateLiveStatus(true);
+      this.scheduleLivePolling();
     } catch (error) {
+      // Keep the stale pitch visible, but be honest about the connection
       console.error("Error refreshing live data:", error);
+      this.updateLiveStatus(false);
+      this.scheduleLiveRetry();
     } finally {
       this.hideLiveSpinner();
     }
@@ -3387,12 +3429,17 @@ class FPLDraftApp {
   detectPointChanges(newData) {
     const changes = {};
 
-    for (const player of [...newData.starting_xi, ...newData.bench]) {
+    // Compare bonus-free display_points so provisional-BPS drift doesn't
+    // flash cards on every poll
+    for (const player of [
+      ...(newData.starting_xi || []),
+      ...(newData.bench || []),
+    ]) {
       const oldPoints = this.lastLivePoints[player.id];
-      if (oldPoints !== undefined && oldPoints !== player.points) {
-        changes[player.id] = player.points - oldPoints;
+      if (oldPoints !== undefined && oldPoints !== player.display_points) {
+        changes[player.id] = player.display_points - oldPoints;
       }
-      this.lastLivePoints[player.id] = player.points;
+      this.lastLivePoints[player.id] = player.display_points;
     }
 
     return changes;
@@ -3429,6 +3476,12 @@ class FPLDraftApp {
 
     const container = document.getElementById("livePitchContainer");
     const data = this.liveData;
+
+    if (data.lineup_available === false) {
+      container.innerHTML =
+        '<p class="empty-state">Lineup not available yet</p>';
+      return;
+    }
 
     // Group players by position for formation
     const gk = data.starting_xi.filter((p) => p.position === "GK");
@@ -3498,10 +3551,8 @@ class FPLDraftApp {
         : "";
     const fixtureClass = showFixture ? "fixture-display" : "";
 
-    // Build fixture string like "EVE (A)" or "ARS (H)"
-    const fixtureText = player.opponent
-      ? `${player.opponent} (${player.is_home ? "H" : "A"})`
-      : "-";
+    // Fixture string like "EVE (A)", or "MCI (H), LIV (A)" in a double GW
+    const fixtureText = player.opponent_label ?? "-";
 
     // Build event icons (only show if game has started)
     let events = "";
@@ -3546,13 +3597,19 @@ class FPLDraftApp {
       availabilityBar = '<div class="availability-bar chance-75"></div>';
     }
 
+    const projectedClass = player.projected_out ? "projected-out" : "";
+
     return `
-      <div class="player-card ${changeClass}" data-player-id="${player.id}">
+      <div class="player-card ${changeClass} ${projectedClass}" data-player-id="${
+      player.id
+    }">
         ${availabilityBar}
         <div class="jersey">
           ${jerseyHtml}
           ${player.is_captain ? '<span class="captain-badge">C</span>' : ""}
           ${player.is_vice_captain ? '<span class="vice-badge">V</span>' : ""}
+          ${player.projected ? '<span class="auto-badge">AUTO</span>' : ""}
+          ${player.projected_out ? '<span class="out-badge">OUT</span>' : ""}
         </div>
         <div class="player-name-tag">${this.escapeHtml(player.name)}</div>
         <div class="player-points-tag ${pointsClass} ${fixtureClass}">

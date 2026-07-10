@@ -4,6 +4,35 @@
  * Note: Response keys use snake_case to match frontend expectations
  */
 
+// Jersey-fallback colors keyed by team short_name - stable across seasons,
+// unlike numeric team ids which reshuffle alphabetically every year.
+// Add newly promoted clubs here as they come up.
+const TEAM_COLORS = {
+  ARS: "#e30613",
+  AVL: "#670e36",
+  BOU: "#da291c",
+  BRE: "#e30613",
+  BHA: "#0057b8",
+  BUR: "#6c1d45",
+  CHE: "#034694",
+  CRY: "#1b458f",
+  EVE: "#003399",
+  FUL: "#000000",
+  IPS: "#003090",
+  LEE: "#ffffff",
+  LEI: "#003090",
+  LIV: "#c8102e",
+  MCI: "#6cabdd",
+  MUN: "#da291c",
+  NEW: "#241f20",
+  NFO: "#e53233",
+  SOU: "#d71920",
+  SUN: "#e2231a",
+  TOT: "#132257",
+  WHU: "#7a263a",
+  WOL: "#fdb913",
+};
+
 export class LeagueDataProcessor {
   constructor(client) {
     this.client = client;
@@ -1124,14 +1153,20 @@ export class LeagueDataProcessor {
       console.error("Error fetching live data:", e.message);
     }
 
-    // Get fixtures for current GW to determine if games have started
+    // Get fixtures for current GW to determine if games have started.
+    // A team can have MULTIPLE fixtures in a double gameweek, so this is
+    // an array per team.
     let fixturesByTeam = {};
-    let fixtureIdByTeam = {};
     const gwFixtures = [];
     try {
       const fixtures = await this.client.getFixtures();
       const filtered = fixtures.filter((f) => f.event === currentGw);
       gwFixtures.push(...filtered);
+
+      const addFixture = (teamId, info) => {
+        if (!fixturesByTeam[teamId]) fixturesByTeam[teamId] = [];
+        fixturesByTeam[teamId].push(info);
+      };
 
       for (const fixture of filtered) {
         const homeTeamInfo = teamsMap[fixture.team_h] ?? {};
@@ -1140,27 +1175,31 @@ export class LeagueDataProcessor {
         const finished =
           fixture.finished_provisional ?? fixture.finished ?? false;
 
-        // For home team: opponent is away team
-        fixturesByTeam[fixture.team_h] = {
+        addFixture(fixture.team_h, {
+          fixture_id: fixture.id,
           opponent: awayTeamInfo.short_name ?? "???",
           opponent_name: awayTeamInfo.name ?? "Unknown",
           is_home: true,
           started,
           finished,
           kickoff: fixture.kickoff_time,
-        };
-        fixtureIdByTeam[fixture.team_h] = fixture.id;
-
-        // For away team: opponent is home team
-        fixturesByTeam[fixture.team_a] = {
+        });
+        addFixture(fixture.team_a, {
+          fixture_id: fixture.id,
           opponent: homeTeamInfo.short_name ?? "???",
           opponent_name: homeTeamInfo.name ?? "Unknown",
           is_home: false,
           started,
           finished,
           kickoff: fixture.kickoff_time,
-        };
-        fixtureIdByTeam[fixture.team_a] = fixture.id;
+        });
+      }
+
+      // Stable order for opponent labels
+      for (const teamFixtures of Object.values(fixturesByTeam)) {
+        teamFixtures.sort((a, b) =>
+          (a.kickoff ?? "").localeCompare(b.kickoff ?? "")
+        );
       }
     } catch (e) {
       console.error("Error fetching fixtures:", e.message);
@@ -1170,46 +1209,49 @@ export class LeagueDataProcessor {
     const provisionalBonusByPlayer = this._calculateProvisionalBonus(
       livePoints,
       playersMap,
-      fixtureIdByTeam,
-      gwFixtures
+      fixturesByTeam
     );
 
-    // Get team lineup
-    const eventData = await this.client.getEntryEvent(entryId, currentGw);
-    const picks = eventData.picks ?? [];
+    // Get team lineup (may not exist: new GW, off-season, wiped season)
+    let picks = [];
+    let lineupAvailable = true;
+    try {
+      const eventData = await this.client.getEntryEvent(entryId, currentGw);
+      picks = eventData.picks ?? [];
+    } catch (e) {
+      console.error(
+        `Error fetching lineup for entry ${entryId}, GW ${currentGw}:`,
+        e.message
+      );
+      lineupAvailable = false;
+    }
 
     // Get league entry info
     const leagueData = await this.client.getLeagueDetails(leagueId);
     const leagueEntries = leagueData.league_entries ?? [];
     const entryInfo = leagueEntries.find((e) => e.entry_id === entryId) ?? {};
 
-    const teamColors = {
-      1: "#e30613", // Arsenal
-      2: "#670e36", // Aston Villa
-      3: "#da291c", // Bournemouth
-      4: "#e30613", // Brentford
-      5: "#0057b8", // Brighton
-      6: "#034694", // Chelsea
-      7: "#1b458f", // Crystal Palace
-      8: "#003399", // Everton
-      9: "#000000", // Fulham
-      10: "#003090", // Ipswich
-      11: "#003090", // Leicester
-      12: "#c8102e", // Liverpool
-      13: "#6cabdd", // Man City
-      14: "#da291c", // Man United
-      15: "#241f20", // Newcastle
-      16: "#e53233", // Nottingham Forest
-      17: "#d71920", // Southampton
-      18: "#132257", // Spurs
-      19: "#7a263a", // West Ham
-      20: "#fdb913", // Wolves
+    // Fixture status for the client's polling state machine (needed before
+    // the picks loop - autosub projection depends on it)
+    const isFinished = (f) => f.finished_provisional ?? f.finished ?? false;
+    const hasActiveGames = gwFixtures.some(
+      (f) => (f.started ?? false) && !isFinished(f)
+    );
+    const nextKickoff =
+      gwFixtures
+        .filter((f) => !(f.started ?? false))
+        .map((f) => f.kickoff_time)
+        .filter(Boolean)
+        .sort()[0] ?? null;
+    const liveStatus = {
+      live: hasActiveGames,
+      all_finished: gwFixtures.length > 0 && gwFixtures.every(isFinished),
+      next_kickoff: nextKickoff,
+      has_fixtures_scheduled: gwFixtures.length > 0,
     };
 
     const startingXi = [];
     const bench = [];
-    let totalPoints = 0;
-    let benchPoints = 0;
 
     for (const pick of picks) {
       const playerId = pick.element;
@@ -1222,9 +1264,16 @@ export class LeagueDataProcessor {
       const teamInfo = teamsMap[playerInfo.team] ?? {};
       const stats = livePoints[playerId] ?? {};
 
-      // Get fixture info for this player's team
-      const fixtureInfo = fixturesByTeam[playerInfo.team] ?? {};
-      const fixtureStarted = fixtureInfo.started ?? false;
+      // Fixture info for this player's team (array - DGW can have two)
+      const teamFixtures = fixturesByTeam[playerInfo.team] ?? [];
+      const firstFixture = teamFixtures[0] ?? {};
+      const fixtureStarted = teamFixtures.some((f) => f.started);
+      const fixtureFinishedAll =
+        teamFixtures.length > 0 && teamFixtures.every((f) => f.finished);
+      const opponentLabel =
+        teamFixtures
+          .map((f) => `${f.opponent} (${f.is_home ? "H" : "A"})`)
+          .join(", ") || null;
       const hasPlayed = (stats.minutes ?? 0) > 0;
 
       // Get provisional bonus for this player
@@ -1255,7 +1304,7 @@ export class LeagueDataProcessor {
         team: teamInfo.short_name ?? "",
         team_name: teamInfo.name ?? "",
         team_id: playerInfo.team,
-        team_color: teamColors[playerInfo.team] ?? "#666666",
+        team_color: TEAM_COLORS[teamInfo.short_name] ?? "#666666",
         position: this._getPositionName(playerInfo.element_type ?? 0),
         element_type: playerInfo.element_type ?? 0,
         slot: position,
@@ -1289,10 +1338,12 @@ export class LeagueDataProcessor {
         started: stats.starts ?? 0,
         // Fixture info
         fixture_started: fixtureStarted,
-        fixture_finished: fixtureInfo.finished ?? false,
-        opponent: fixtureInfo.opponent ?? null,
-        opponent_name: fixtureInfo.opponent_name ?? null,
-        is_home: fixtureInfo.is_home ?? null,
+        fixture_finished: fixtureFinishedAll,
+        fixture_finished_all: fixtureFinishedAll,
+        opponent: firstFixture.opponent ?? null,
+        opponent_name: firstFixture.opponent_name ?? null,
+        opponent_label: opponentLabel,
+        is_home: firstFixture.is_home ?? null,
         has_played: hasPlayed,
         // Availability info
         chance_of_playing: playerInfo.chance_of_playing_next_round,
@@ -1302,26 +1353,44 @@ export class LeagueDataProcessor {
 
       if (position <= 11) {
         startingXi.push(playerData);
-        totalPoints += points;
       } else {
         bench.push(playerData);
-        benchPoints += points;
       }
     }
 
-    // Sort starting XI by position for formation display
+    // Sort by slot for formation display
     startingXi.sort((a, b) => a.slot - b.slot);
     bench.sort((a, b) => a.slot - b.slot);
 
-    // Determine formation
-    const formation = this._getFormation(startingXi);
+    // Live autosub projection - only while the GW is in progress. Once every
+    // fixture finishes, FPL processes the real autosubs and the API picks
+    // become post-sub and authoritative, so no projection is needed.
+    let projectedSubs = [];
+    if (
+      lineupAvailable &&
+      liveStatus.has_fixtures_scheduled &&
+      !liveStatus.all_finished
+    ) {
+      projectedSubs = this._projectAutosubs(startingXi, bench);
+      for (const sub of projectedSubs) {
+        sub.in.projected = true;
+        sub.out.projected_out = true;
+        // Swap slots so the sub renders in the out-player's formation slot
+        const outSlot = sub.out.slot;
+        sub.out.slot = sub.in.slot;
+        sub.in.slot = outSlot;
+        startingXi[startingXi.indexOf(sub.out)] = sub.in;
+        bench[bench.indexOf(sub.in)] = sub.out;
+      }
+      startingXi.sort((a, b) => a.slot - b.slot);
+      bench.sort((a, b) => a.slot - b.slot);
+    }
 
-    // Check if there are any active games (started but not finished)
-    const hasActiveGames = gwFixtures.some((fixture) => {
-      const started = fixture.started ?? false;
-      const finished = fixture.finished ?? false;
-      return started && !finished;
-    });
+    const totalPoints = startingXi.reduce((sum, p) => sum + p.points, 0);
+    const benchPoints = bench.reduce((sum, p) => sum + p.points, 0);
+
+    // Determine formation (from the effective XI)
+    const formation = this._getFormation(startingXi);
 
     return {
       current_gw: currentGw,
@@ -1330,14 +1399,99 @@ export class LeagueDataProcessor {
       player_name: `${entryInfo.player_first_name ?? ""} ${
         entryInfo.player_last_name ?? ""
       }`.trim(),
+      lineup_available: lineupAvailable,
       total_points: totalPoints,
       bench_points: benchPoints,
       formation,
       starting_xi: startingXi,
       bench,
       has_fixtures: hasActiveGames,
+      live_status: liveStatus,
+      projected_subs: projectedSubs.map((s) => ({
+        out_id: s.out.id,
+        out_name: s.out.name,
+        in_id: s.in.id,
+        in_name: s.in.name,
+        points: s.in.points,
+      })),
       timestamp: new Date().toISOString(),
     };
+  }
+
+  /**
+   * Projects FPL automatic substitutions during a live gameweek.
+   * A starter is OUT when all of his fixtures have finished with 0 minutes.
+   * A bench player is eligible IN only if he already played (conservative -
+   * no speculation about players whose match is still to come, so the
+   * projection converges to the official result as fixtures complete).
+   * GK can only be replaced by the bench GK; outfield subs follow bench
+   * order and must keep the formation legal (1 GK, 3-5 DEF, 2-5 MID, 1-3 FWD).
+   */
+  _projectAutosubs(startingXi, bench) {
+    const isOut = (p) => p.fixture_finished_all && p.minutes === 0;
+    const didPlay = (p) => p.minutes > 0;
+
+    const subs = [];
+    const replacedIds = new Set();
+    const usedBenchIds = new Set();
+
+    // Goalkeeper swap
+    const gkStart = startingXi.find((p) => p.element_type === 1);
+    const gkBench = bench.find((p) => p.element_type === 1);
+    if (gkStart && isOut(gkStart) && gkBench && didPlay(gkBench)) {
+      subs.push({ out: gkStart, in: gkBench });
+      replacedIds.add(gkStart.id);
+      usedBenchIds.add(gkBench.id);
+    }
+
+    const effectiveXi = () =>
+      startingXi.map((p) => {
+        const sub = subs.find((s) => s.out.id === p.id);
+        return sub ? sub.in : p;
+      });
+    const formationValid = (counts) =>
+      counts[1] === 1 &&
+      counts[2] >= 3 &&
+      counts[2] <= 5 &&
+      counts[3] >= 2 &&
+      counts[3] <= 5 &&
+      counts[4] >= 1 &&
+      counts[4] <= 3;
+
+    // Outfield subs in bench order, each bench player used at most once,
+    // replacing the first blanked starter (pitch order) that keeps the
+    // formation legal. Verified against the full 2025/26 history: the chosen
+    // players and totals match the official autosubs in all 45 sub-gameweeks;
+    // in rare multi-sub cases the out<->in PAIRING (i.e. which slot the sub
+    // renders in) can differ from FPL's bookkeeping - cosmetic only.
+    const outfieldBench = bench
+      .filter((p) => p.element_type !== 1)
+      .sort((a, b) => a.slot - b.slot);
+
+    for (const benchPlayer of outfieldBench) {
+      if (usedBenchIds.has(benchPlayer.id) || !didPlay(benchPlayer)) continue;
+
+      for (const starter of startingXi) {
+        if (starter.element_type === 1) continue; // GK handled above
+        if (replacedIds.has(starter.id) || !isOut(starter)) continue;
+
+        const counts = { 1: 0, 2: 0, 3: 0, 4: 0 };
+        for (const p of effectiveXi()) {
+          counts[p.element_type] = (counts[p.element_type] ?? 0) + 1;
+        }
+        counts[starter.element_type] -= 1;
+        counts[benchPlayer.element_type] += 1;
+
+        if (formationValid(counts)) {
+          subs.push({ out: starter, in: benchPlayer });
+          replacedIds.add(starter.id);
+          usedBenchIds.add(benchPlayer.id);
+          break;
+        }
+      }
+    }
+
+    return subs;
   }
 
   _getFormation(startingXi) {
@@ -1350,12 +1504,7 @@ export class LeagueDataProcessor {
     return `${counts.DEF}-${counts.MID}-${counts.FWD}`;
   }
 
-  _calculateProvisionalBonus(
-    livePoints,
-    playersMap,
-    fixtureIdByTeam,
-    gwFixtures
-  ) {
+  _calculateProvisionalBonus(livePoints, playersMap, fixturesByTeam) {
     const provisionalBonus = {};
 
     // Group all players by their fixture
@@ -1366,9 +1515,16 @@ export class LeagueDataProcessor {
       const playerInfo = playersMap[playerId];
       if (!playerInfo) continue;
 
-      const teamId = playerInfo.team;
-      const fixtureId = fixtureIdByTeam[teamId];
-      if (!fixtureId) continue;
+      // Live BPS is aggregated across the whole gameweek, so it can only be
+      // attributed to a fixture when exactly ONE of the team's fixtures has
+      // started. In a double gameweek with two started fixtures the
+      // provisional bonus is suppressed for that team's players (confirmed
+      // bonus still shows once each fixture finalizes).
+      const startedFixtures = (fixturesByTeam[playerInfo.team] ?? []).filter(
+        (f) => f.started
+      );
+      if (startedFixtures.length !== 1) continue;
+      const fixtureId = startedFixtures[0].fixture_id;
 
       // Only include players who have played (minutes > 0)
       const minutes = stats.minutes ?? 0;

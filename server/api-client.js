@@ -86,10 +86,16 @@ export class FPLDraftClient {
   }
 
   async getEntryEvent(entryId, eventId) {
-    const response = await this.client.get(
-      `${this.baseUrl}/entry/${entryId}/event/${eventId}`
+    return cache.wrap(
+      `entry:${entryId}:event:${eventId}`,
+      async () => {
+        const response = await this.client.get(
+          `${this.baseUrl}/entry/${entryId}/event/${eventId}`
+        );
+        return response.data;
+      },
+      CACHE_TTL.ENTRY_EVENT
     );
-    return response.data;
   }
 
   async getEntryHistory(entryId) {

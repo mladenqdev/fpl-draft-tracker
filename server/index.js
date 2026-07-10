@@ -17,10 +17,21 @@ const rootDir = path.join(__dirname, '..');
 const app = express();
 
 // ============== RATE LIMITING ==============
-// General API rate limiter - 100 requests per 15 minutes per IP
+// General API rate limiter - 100 requests per 15 minutes per IP.
+// The live endpoint is exempt (it polls every 30s) and has its own limiter.
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
   max: 100,
+  message: { error: 'Too many requests, please try again later.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: (req) => req.originalUrl.includes('/live/'),
+});
+
+// Generous limiter for the polled live endpoint (30s polling = 30/15min per viewer)
+const liveLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 600,
   message: { error: 'Too many requests, please try again later.' },
   standardHeaders: true,
   legacyHeaders: false,
@@ -413,7 +424,7 @@ app.get('/api/players/data', async (req, res) => {
 });
 
 // Live updates endpoint
-app.get('/api/league/:leagueId/live/:entryId', async (req, res) => {
+app.get('/api/league/:leagueId/live/:entryId', liveLimiter, async (req, res) => {
   const leagueValidation = validateLeagueId(req.params.leagueId);
   if (!leagueValidation.valid) {
     return res.status(400).json({ error: leagueValidation.error });
@@ -433,7 +444,14 @@ app.get('/api/league/:leagueId/live/:entryId', async (req, res) => {
   }
 });
 
-// Debug endpoints (only validate, no heavy rate limiting for dev use)
+// Debug endpoints - local development only (hidden in production)
+app.use('/api/debug', (req, res, next) => {
+  if (process.env.VERCEL === '1') {
+    return res.status(404).json({ error: 'Not found' });
+  }
+  next();
+});
+
 app.get('/api/debug/event/:eventId/live', async (req, res) => {
   const validation = validateGameweek(req.params.eventId);
   if (!validation.valid || validation.value === null) {
@@ -469,7 +487,8 @@ app.get('/api/debug/entry/:entryId/event/:eventId', async (req, res) => {
   }
   
   try {
-    const data = await client.getEntryEvent(entryValidation.value, eventValidation.value);
+    // Copy - getEntryEvent is cached with useClones:false, don't mutate the cache
+    const data = { ...(await client.getEntryEvent(entryValidation.value, eventValidation.value)) };
     const picks = data.picks ?? [];
     data._debug = {
       total_picks: picks.length,

@@ -162,3 +162,49 @@ When the **new** season starts in August:
   localStorage).
 - Everything works from GW1 (race, transfers, draft board with
   points-so-far); draft steals/busts unlock automatically at GW19.
+
+---
+
+# July 2026 Update #2 — Live Section Overhaul
+
+Verified against the live Draft API before implementation: draft has **no
+captains** (`multiplier` is 1 for all 15 picks, bench included), and after a
+GW is finalized the `picks` are **already post-autosub** (the `subs` field
+lists the applied swaps) — so finished-GW totals were always correct. The
+real problems were elsewhere:
+
+- **Polling lifecycle fixed.** The server now returns
+  `live_status: {live, all_finished, next_kickoff, has_fixtures_scheduled}`
+  and the client runs a state machine: 30s polls during live games, 2min
+  polls in the 45min before kickoff, a one-shot wake-up for later kickoffs,
+  and **no polling at all** once everything is finished (or off-season).
+  Previously polling only started if a game was already live at load and
+  then never stopped. Polling also pauses while the PWA is backgrounded
+  (`visibilitychange`) and refreshes immediately on return.
+- **Honest error states.** Failed refreshes now flip the indicator to
+  "Disconnected" (stale pitch stays visible) and retry every 2 minutes.
+  Previously they were silently swallowed and the dot stayed green.
+- **No more 500s.** The lineup fetch (`getEntryEvent`) is now cached (30s)
+  and guarded — a missing lineup (new GW, off-season, wiped season) returns
+  `lineup_available: false` and the UI shows "Lineup not available yet".
+- **Rate limits.** The live endpoint has its own generous limiter
+  (600/15min) and is exempt from the global 100/15min, which a single open
+  Live tab used to exhaust in ~50 minutes. `/api/debug/*` routes are now
+  local-dev only.
+- **Seasonal-stable team colors.** Jersey-fallback colors are keyed by team
+  `short_name` (stable) instead of numeric ids (reshuffled every season —
+  the old map still pointed at 2024/25 clubs).
+- **Double gameweeks.** A team can now have multiple fixtures per GW:
+  opponent label shows both ("MCI (H), LIV (A)"), started/finished flags
+  aggregate across them, and provisional bonus is suppressed for teams with
+  two started fixtures (aggregate live BPS can't be split per fixture —
+  confirmed bonus still shows as each match finalizes).
+- **Live autosub projection.** While a GW is in progress, starters whose
+  matches finished with 0 minutes are projected out and replaced from the
+  bench following FPL rules (bench order, GK-for-GK, legal formation), shown
+  with an AUTO badge (the incoming player) and a dimmed OUT card. The total
+  matches the final score immediately instead of after FPL processes subs.
+  **Acceptance test:** `node scripts/verify-autosubs.mjs` replays all
+  38 GWs × 3 managers of 2025/26 (45 gameweeks had official autosubs) from
+  the captured fixture `scripts/fixtures/sweep-2025-26.json` — the
+  projection reproduces every official substitution and total exactly.

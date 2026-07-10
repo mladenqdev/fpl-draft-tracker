@@ -27,6 +27,7 @@ const CACHE_TTL = {
   
   // Entry data
   ENTRY_HISTORY: 3600,    // 1 hour - per-GW points history for an entry
+  ENTRY_EVENT: 30,        // 30 seconds - lineup/picks (polled by the live tab)
 
   // Heavy computations
   BENCH_POINTS: 21600,    // 6 hours - bench analysis (expensive, changes weekly)
