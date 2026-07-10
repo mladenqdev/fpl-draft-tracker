@@ -878,7 +878,7 @@ class FPLDraftApp {
           .join("");
 
         return `
-          <div class="draft-round-label">R${roundData.round}</div>
+          <div class="draft-round-divider">Round ${roundData.round}</div>
           ${cells}
         `;
       })
@@ -887,8 +887,7 @@ class FPLDraftApp {
     return `
       ${summaryCards}
       <div class="draft-board-scroll">
-        <div class="draft-board" style="grid-template-columns: 44px repeat(${managers.length}, minmax(150px, 1fr));">
-          <div class="draft-round-label"></div>
+        <div class="draft-board" style="grid-template-columns: repeat(${managers.length}, minmax(150px, 1fr));">
           ${headerCells}
           ${boardRows}
         </div>
