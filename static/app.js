@@ -25,6 +25,13 @@ const LEGACY_SEASONS = [
   },
 ];
 
+// Cash won/lost by rank, in RSD. Season cash sums every completed month plus
+// two bigger payouts: the standings after GW19, and the final season standings.
+const CASH_BY_RANK = { 1: 3500, 2: -1500, 3: -2000 };
+const BIG_CASH_BY_RANK = { 1: 20000, 2: -8000, 3: -12000 };
+const MID_SEASON_GW = 19;
+const LAST_GW = 38;
+
 class FPLDraftApp {
   constructor() {
     this.leagueId = null;
@@ -1619,14 +1626,17 @@ class FPLDraftApp {
   renderStandings() {
     if (!this.standingsData || !this.standingsData.length) {
       this.standingsBody.innerHTML =
-        '<tr class="loading-row"><td colspan="5">No standings data available</td></tr>';
+        '<tr class="loading-row"><td colspan="6">No standings data available</td></tr>';
       return;
     }
+
+    const seasonCash = this.computeSeasonCash();
 
     this.standingsBody.innerHTML = this.standingsData
       .map((entry) => {
         const movementIcon = this.getMovementIcon(entry.movement);
         const rankClass = entry.rank <= 3 ? `rank-${entry.rank}` : "";
+        const cash = seasonCash[entry.entry_id] ?? 0;
 
         return `
                 <tr class="${rankClass}">
@@ -1650,10 +1660,66 @@ class FPLDraftApp {
                     </td>
                     <td class="gw-points">${entry.gw_points}</td>
                     <td class="total-points">${entry.total_points}</td>
+                    <td class="cash-cell ${this.cashClass(
+                      cash
+                    )}">${this.formatCash(cash)}</td>
                 </tr>
             `;
       })
       .join("");
+  }
+
+  computeSeasonCash() {
+    const byEntry = {};
+    const add = (id, amount) =>
+      (byEntry[id] = (byEntry[id] ?? 0) + amount);
+
+    for (const month of this.monthlyData ?? []) {
+      const complete = month.total_gws > 0 && month.played_gws >= month.total_gws;
+      if (!complete) continue;
+      for (const e of month.entries) add(e.entry_id, CASH_BY_RANK[e.rank] ?? 0);
+    }
+
+    // Per-entry gameweek points, collected from the monthly breakdown
+    const gwPoints = {};
+    const meta = {};
+    let lastPlayedGw = 0;
+    for (const month of this.monthlyData ?? []) {
+      for (const e of month.entries) {
+        meta[e.entry_id] = e;
+        for (const g of e.gameweeks ?? []) {
+          (gwPoints[e.entry_id] ??= {})[g.gw] = g.points;
+          if (g.gw > lastPlayedGw) lastPlayedGw = g.gw;
+        }
+      }
+    }
+
+    const settleBig = (throughGw) => {
+      if (lastPlayedGw < throughGw) return; // period not finished yet
+      Object.keys(meta)
+        .map((id) => {
+          let points = 0;
+          for (let gw = 1; gw <= throughGw; gw++) points += gwPoints[id]?.[gw] ?? 0;
+          return { id, points };
+        })
+        .sort((a, b) => b.points - a.points)
+        .forEach((row, i) => add(row.id, BIG_CASH_BY_RANK[i + 1] ?? 0));
+    };
+    settleBig(MID_SEASON_GW); // standings after GW19 (halfway)
+    settleBig(LAST_GW); // final season standings
+
+    return byEntry;
+  }
+
+  formatCash(amount) {
+    if (!amount) return "–";
+    const sign = amount > 0 ? "+" : "−";
+    return sign + Math.abs(amount).toLocaleString("sr-RS");
+  }
+
+  cashClass(amount) {
+    if (!amount) return "zero";
+    return amount > 0 ? "pos" : "neg";
   }
 
   renderLegacy() {
@@ -2176,6 +2242,7 @@ class FPLDraftApp {
 
         const totalGws = month.total_gws || 0;
         const playedGws = month.played_gws || 0;
+        const monthComplete = totalGws > 0 && playedGws >= totalGws;
 
         return `
                 <div class="monthly-card">
@@ -2197,6 +2264,7 @@ class FPLDraftApp {
                                 <th>Team</th>
                                 <th>Manager</th>
                                 <th>Points</th>
+                                <th>Cash</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -2206,6 +2274,9 @@ class FPLDraftApp {
                                   entry.rank <= 3
                                     ? `monthly-rank-${entry.rank}`
                                     : "";
+                                const cash = monthComplete
+                                  ? CASH_BY_RANK[entry.rank] ?? 0
+                                  : null;
 
                                 return `
                                     <tr>
@@ -2221,6 +2292,11 @@ class FPLDraftApp {
                                         <td class="monthly-points">${
                                           entry.total_points
                                         }</td>
+                                        <td class="cash-cell ${this.cashClass(
+                                          cash
+                                        )}">${
+                                  cash === null ? "–" : this.formatCash(cash)
+                                }</td>
                                     </tr>
                                 `;
                               })

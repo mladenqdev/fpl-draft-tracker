@@ -16,11 +16,12 @@
       name="apple-mobile-web-app-status-bar-style"
       content="black-translucent"
     />
-    <meta name="apple-mobile-web-app-title" content="Draft Tracker" />
+    <meta name="apple-mobile-web-app-title" content="FPL Draft Tracker" />
 
     <!-- Icons -->
-    <link rel="icon" type="image/png" href="/static/favicon.png" />
-    <link rel="apple-touch-icon" href="/static/icons/icon-192.png" />
+    <link rel="icon" type="image/svg+xml" href="/static/icons/icon-favicon.svg" />
+    <link rel="icon" type="image/png" sizes="64x64" href="/static/favicon.png" />
+    <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png" />
     <link rel="manifest" href="/static/manifest.json" />
 
     <!-- Fonts -->
@@ -60,8 +61,8 @@
       <header class="header">
         <div class="header-content">
           <a href="/" class="logo">
-            <img src="/static/favicon.png" alt="FPL" class="logo-icon" />
-            <h1>Draft Tracker</h1>
+            <img src="/static/icons/icon.svg" alt="FPL" class="logo-icon" />
+            <h1>FPL Draft Tracker</h1>
           </a>
           <div class="league-selector">
             <label for="leagueId">League ID:</label>
@@ -114,11 +115,12 @@
                       <th class="col-manager">Manager</th>
                       <th class="col-gw">GW</th>
                       <th class="col-total">Total</th>
+                      <th class="col-cash">Cash</th>
                     </tr>
                   </thead>
                   <tbody id="standingsBody">
                     <tr class="loading-row">
-                      <td colspan="5">Enter a league ID to load standings</td>
+                      <td colspan="6">Enter a league ID to load standings</td>
                     </tr>
                   </tbody>
                 </table>

@@ -2,12 +2,14 @@
  * Service Worker for FPL Draft Tracker PWA
  */
 
-const CACHE_NAME = 'fpl-draft-v2';
+const CACHE_NAME = 'fpl-draft-v3';
 const STATIC_ASSETS = [
   '/',
   '/static/styles.css',
   '/static/app.js',
   '/static/favicon.png',
+  '/static/icons/icon.svg',
+  '/static/icons/icon-favicon.svg',
   '/static/manifest.json'
 ];
 
