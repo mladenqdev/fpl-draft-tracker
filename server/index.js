@@ -394,15 +394,27 @@ app.get('/api/players/data', async (req, res) => {
       `players:data:${leagueIdValue ?? 'none'}`,
       async () => {
         const players = await client.getAllPlayersData();
-        const currentGw = await client.getCurrentGameweek();
 
-        // Get ownership info if league is specified
+        // Current GW comes from the draft API - optional (0 = preseason/unavailable)
+        let currentGw = 0;
+        try {
+          currentGw = await client.getCurrentGameweek();
+        } catch (e) {
+          console.error('Current GW unavailable:', e.message);
+        }
+
+        // Ownership needs the draft API - optional, so player data still
+        // works while that API is down (yearly reset, maintenance)
         let ownedPlayerIds = [];
         let ownedBy = {};
         if (leagueIdValue) {
-          const ownership = await client.getOwnedPlayersInLeague(leagueIdValue);
-          ownedPlayerIds = Array.from(ownership.ownedFplIds);
-          ownedBy = ownership.ownedBy;
+          try {
+            const ownership = await client.getOwnedPlayersInLeague(leagueIdValue);
+            ownedPlayerIds = Array.from(ownership.ownedFplIds);
+            ownedBy = ownership.ownedBy;
+          } catch (e) {
+            console.error('Ownership unavailable:', e.message);
+          }
         }
 
         return {

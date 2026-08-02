@@ -1578,11 +1578,30 @@ export class LeagueDataProcessor {
   }
 
   async getGamesSchedule(gameweek = null) {
-    const currentGw = await this.client.getCurrentGameweek();
-    const targetGw = gameweek || currentGw;
-    const teamsMap = await this.client.getTeamsMap();
+    // Built entirely from the main FPL API (fixtures, teams, events) so the
+    // games tab keeps working while the draft API is down (yearly reset,
+    // maintenance). Only the waivers deadline needs the draft API - optional.
+    const fplData = await this.client.getFplBootstrap();
+    const events = Array.isArray(fplData.events)
+      ? fplData.events
+      : fplData.events?.data ?? [];
+    const teamsMap = Object.fromEntries(
+      (fplData.teams ?? []).map((t) => [t.id, t])
+    );
+
+    const currentGw = events.find((e) => e.is_current)?.id ?? 0;
+    const nextGw = events.find((e) => e.is_next)?.id ?? null;
+    const targetGw = gameweek || currentGw || nextGw || 1;
+
     const fixtures = await this.client.getFixtures();
-    const deadlines = await this.client.getDeadlines();
+
+    let waiversDeadline = null;
+    try {
+      const draftDeadlines = await this.client.getDeadlines();
+      waiversDeadline = draftDeadlines.next_waivers;
+    } catch (e) {
+      // draft API unavailable - no waivers info
+    }
 
     // Filter fixtures for the target gameweek
     const gwFixtures = fixtures.filter((f) => f.event === targetGw);
@@ -1636,15 +1655,18 @@ export class LeagueDataProcessor {
       fixtures: fixturesByDate[date],
     }));
 
+    const upcomingGw = nextGw ?? currentGw + 1;
+    const upcomingEvent = events.find((e) => e.id === upcomingGw);
+
     return {
       current_gw: currentGw,
       selected_gw: targetGw,
       total_gws: 38,
       schedule,
       deadlines: {
-        gw_deadline: deadlines.next_deadline,
-        waivers_deadline: deadlines.next_waivers,
-        next_gw: deadlines.next_gw,
+        gw_deadline: upcomingEvent?.deadline_time ?? null,
+        waivers_deadline: waiversDeadline,
+        next_gw: upcomingGw,
       },
     };
   }
