@@ -514,8 +514,7 @@ if (process.env.VERCEL !== '1') {
 
   if (!config.isConfigured()) {
     console.log('\n⚠️  No league configured!');
-    console.log('Create a .env file with your LEAGUE_ID');
-    console.log('See README.md for instructions');
+    console.log('Set the LEAGUE_ID env var or edit server/config.js');
   } else {
     console.log(`\n✓ Configured for League ID: ${config.LEAGUE_ID}`);
   }

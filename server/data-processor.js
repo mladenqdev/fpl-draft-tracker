@@ -15,9 +15,11 @@ const TEAM_COLORS = {
   BHA: "#0057b8",
   BUR: "#6c1d45",
   CHE: "#034694",
+  COV: "#59b4e5",
   CRY: "#1b458f",
   EVE: "#003399",
   FUL: "#000000",
+  HUL: "#f5a12d",
   IPS: "#003090",
   LEE: "#ffffff",
   LEI: "#003090",
@@ -1028,10 +1030,11 @@ export class LeagueDataProcessor {
       console.error("Error fetching FPL expected points:", e.message);
     }
 
-    // Build name-to-ep mapping for cross-referencing
+    // Cross-reference by name + team (name alone collides for players
+    // sharing a web_name; team ids match across the two APIs in-season)
     const nameToEp = {};
     for (const data of Object.values(fplEpMap)) {
-      nameToEp[data.webName.toLowerCase()] = data;
+      nameToEp[`${data.webName.toLowerCase()}|${data.team}`] = data;
     }
 
     const results = [];
@@ -1062,8 +1065,8 @@ export class LeagueDataProcessor {
           const playerWebName = playerInfo.web_name ?? `Player ${playerId}`;
           const teamInfo = teamsMap[playerInfo.team] ?? {};
 
-          // Get expected points by matching player name
-          const epData = nameToEp[playerWebName.toLowerCase()] ?? {};
+          const epData =
+            nameToEp[`${playerWebName.toLowerCase()}|${playerInfo.team}`] ?? {};
           const epNext = epData.epNext ?? 0;
           const chance = epData.chanceOfPlaying;
           const news = epData.news ?? "";
@@ -1256,8 +1259,6 @@ export class LeagueDataProcessor {
     for (const pick of picks) {
       const playerId = pick.element;
       const position = pick.position ?? 0;
-      const isCaptain = pick.is_captain ?? false;
-      const isViceCaptain = pick.is_vice_captain ?? false;
       const multiplier = pick.multiplier ?? 1;
 
       const playerInfo = playersMap[playerId] ?? {};
@@ -1312,8 +1313,6 @@ export class LeagueDataProcessor {
         display_points: displayPoints,
         raw_points: stats.total_points ?? 0,
         multiplier,
-        is_captain: isCaptain,
-        is_vice_captain: isViceCaptain,
         minutes: stats.minutes ?? 0,
         goals: stats.goals_scored ?? 0,
         assists: stats.assists ?? 0,
@@ -1405,7 +1404,6 @@ export class LeagueDataProcessor {
       formation,
       starting_xi: startingXi,
       bench,
-      has_fixtures: hasActiveGames,
       live_status: liveStatus,
       projected_subs: projectedSubs.map((s) => ({
         out_id: s.out.id,

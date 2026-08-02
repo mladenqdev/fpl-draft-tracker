@@ -119,8 +119,10 @@ The app will start at `http://localhost:5050`
 ## Usage
 
 1. Open `http://localhost:5050` in your browser
-2. The app auto-loads with a default league, or enter any League ID
-3. Your league ID is saved in localStorage for next time
+2. The app auto-loads the configured league (`LEAGUE_ID` env var, or the
+   default in `server/config.js`). Note: the server-configured league always
+   wins on page load — entering a different ID in the UI only lasts until
+   the next reload. To change league for good, set `LEAGUE_ID` and redeploy.
 4. Navigate between tabs:
    - **Standings**: Season standings and monthly breakdown
    - **Games**: Fixture schedule with live scores and match stats

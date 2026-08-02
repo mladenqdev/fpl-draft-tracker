@@ -208,3 +208,58 @@ real problems were elsewhere:
   38 GWs × 3 managers of 2025/26 (45 gameweeks had official autosubs) from
   the captured fixture `scripts/fixtures/sweep-2025-26.json` — the
   projection reproduces every official substitution and total exactly.
+
+---
+
+# July 2026 Update #3 — Cash & Branding
+
+## Cash column (Standings)
+
+Tracks the league's real-money game. Rules live at the top of
+`static/app.js`:
+
+- `CASH_BY_RANK = { 1: 3500, 2: -1500, 3: -2000 }` — every **completed**
+  month (an in-progress month shows "–" and pays nothing)
+- `BIG_CASH_BY_RANK = { 1: 20000, 2: -8000, 3: -12000 }` — twice per
+  season: the standings **after GW19** (`MID_SEASON_GW`) and the **final
+  standings** (the season-end pot is the final table, not GW20–38 in
+  isolation)
+
+The Monthly tab shows each month's payout; the Season tab's Cash column is
+`computeSeasonCash()` — the sum of all completed months plus both big pots.
+Everything is computed client-side from `monthlyData`; there is no server
+endpoint and nothing is stored.
+
+## Branding
+
+New app icon (flat clipboard/draft-board, FPL purple `#37003c` + mint
+`#00ff87`, gold clip): `static/icons/icon.svg` master, PNGs at 512/192,
+`apple-touch-icon.png` (180), simplified `icon-favicon.svg` + 64px
+`favicon.png` for tabs. Manifest ships both `purpose: any` and
+`purpose: maskable` entries — full-bleed background, safe-zone-compliant,
+so Android no longer letterboxes the icon on white. App renamed
+**FPL Draft Tracker** everywhere (title, header, manifest, iOS label).
+
+---
+
+# August 2026 — Pre-season hardening (for 2026/27)
+
+- **"Game Updating" guard**: `FPLDraftClient._get()` rejects non-JSON
+  upstream payloads, so the yearly-reset HTML page (served with HTTP 200)
+  throws a clear error instead of rendering "Unknown League" / GW 1 — and
+  never enters the cache.
+- **Preseason GW**: `getCurrentGameweek()` returns 0 while
+  `game.current_event` is null (before the first deadline), so nothing
+  counts as "played" and no cash can settle early.
+- **Jerseys re-keyed by short_name** (`static/jerseys/ARS.webp`,
+  `NEW-gk.webp`, …) — numeric team ids reshuffle every season and had the
+  crests pointing at the wrong clubs. Missing files (newly promoted clubs)
+  fall back to the colored SVG shirt. LEE outfield remains the lone PNG.
+- **`LEAGUE_ID` env var** override (`server/config.js`) — point the app at
+  the new season's league without a code change.
+- **Predictions matching** now keys by `web_name|team` (was name-only,
+  which collided for players sharing a name).
+- Cleanups: captain/vice badges removed (draft has no captains),
+  `has_fixtures` duplicate key dropped (`live_status` is the API), dead CSS
+  purged, service worker reloads the page once after a new deploy takes
+  over (previously users kept the stale shell for one extra visit).

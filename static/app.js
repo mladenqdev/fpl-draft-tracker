@@ -279,10 +279,12 @@ class FPLDraftApp {
   }
 
   renderPlayerModalContent(player) {
-    const jerseyPath = this.getJerseyPath(player.team_id, player.position);
+    const jerseyPath = this.getJerseyPath(player.team, player.position);
     const jerseyHtml = jerseyPath
-      ? `<img src="${jerseyPath}" alt="${player.team}">`
-      : "";
+      ? `<img src="${jerseyPath}" alt="${player.team}" onerror="this.style.display='none';this.nextElementSibling.style.display='block';"><div class="jersey-fallback" style="display:none;">${this.renderFallbackJersey(
+          player.team_color
+        )}</div>`
+      : this.renderFallbackJersey(player.team_color);
 
     const matchStatus = player.fixture_finished
       ? "FT"
@@ -430,19 +432,11 @@ class FPLDraftApp {
       )
       .join("");
 
-    const captainLabel = player.is_captain
-      ? " (C)"
-      : player.is_vice_captain
-      ? " (V)"
-      : "";
-
     return `
       <div class="modal-player-header">
         <div class="modal-player-jersey">${jerseyHtml}</div>
         <div class="modal-player-info">
-          <h3>${this.escapeHtml(
-            player.full_name || player.name
-          )}${captainLabel}</h3>
+          <h3>${this.escapeHtml(player.full_name || player.name)}</h3>
           <div class="modal-player-meta">${player.position} · ${
       player.team_name || player.team
     }</div>
@@ -640,10 +634,14 @@ class FPLDraftApp {
         fetch("/api/gameweek/current"),
       ]);
 
-      // Check for errors
+      // Check for errors - surface the server's message when it has one
+      // (e.g. "FPL is updating" during the yearly reset)
       if (!infoRes.ok || !standingsRes.ok) {
+        const failed = standingsRes.ok ? infoRes : standingsRes;
+        const body = await failed.json().catch(() => ({}));
         throw new Error(
-          "Failed to load league data. Check if the league ID is correct."
+          body.error ||
+            "Failed to load league data. Check if the league ID is correct."
         );
       }
 
@@ -1635,7 +1633,7 @@ class FPLDraftApp {
     this.standingsBody.innerHTML = this.standingsData
       .map((entry) => {
         const movementIcon = this.getMovementIcon(entry.movement);
-        const rankClass = entry.rank <= 3 ? `rank-${entry.rank}` : "";
+        const rankClass = this.rankClass(entry.rank);
         const cash = seasonCash[entry.entry_id] ?? 0;
 
         return `
@@ -1709,6 +1707,10 @@ class FPLDraftApp {
     settleBig(LAST_GW); // final season standings
 
     return byEntry;
+  }
+
+  rankClass(rank) {
+    return rank <= 3 ? `rank-${rank}` : "";
   }
 
   formatCash(amount) {
@@ -2349,7 +2351,7 @@ class FPLDraftApp {
   }
 
   renderBenchRow(entry) {
-    const rankClass = entry.rank <= 3 ? `rank-${entry.rank}` : "";
+    const rankClass = this.rankClass(entry.rank);
     const worstGwDisplay = entry.worst_gw
       ? `<span class="worst-pts">${entry.worst_gw_points}</span><span class="worst-gw-num">GW${entry.worst_gw}</span>`
       : "-";
@@ -2929,7 +2931,7 @@ class FPLDraftApp {
   }
 
   renderPredictionRow(entry) {
-    const rankClass = entry.rank <= 3 ? `rank-${entry.rank}` : "";
+    const rankClass = this.rankClass(entry.rank);
     const flagCount = entry.flagged_bench ? entry.flagged_bench.length : 0;
     const flagDisplay =
       flagCount > 0
@@ -3085,7 +3087,7 @@ class FPLDraftApp {
   }
 
   renderInFormRow(player, gwRange) {
-    const rankClass = player.rank <= 3 ? `rank-${player.rank}` : "";
+    const rankClass = this.rankClass(player.rank);
     const posClass = `pos-${player.position.toLowerCase()}`;
 
     const gwCells = gwRange
@@ -3650,7 +3652,7 @@ class FPLDraftApp {
         : "";
 
     // Get jersey image path
-    const jerseyPath = this.getJerseyPath(player.team_id, player.position);
+    const jerseyPath = this.getJerseyPath(player.team, player.position);
     const jerseyHtml = jerseyPath
       ? `<img src="${jerseyPath}" alt="${
           player.team
@@ -3682,8 +3684,6 @@ class FPLDraftApp {
         ${availabilityBar}
         <div class="jersey">
           ${jerseyHtml}
-          ${player.is_captain ? '<span class="captain-badge">C</span>' : ""}
-          ${player.is_vice_captain ? '<span class="vice-badge">V</span>' : ""}
           ${player.projected ? '<span class="auto-badge">AUTO</span>' : ""}
           ${player.projected_out ? '<span class="out-badge">OUT</span>' : ""}
         </div>
@@ -3697,15 +3697,17 @@ class FPLDraftApp {
     `;
   }
 
-  getJerseyPath(teamId, position) {
-    if (!teamId || teamId < 1 || teamId > 20) {
+  // Jerseys are keyed by team short_name (stable across seasons, unlike
+  // numeric team ids which reshuffle alphabetically every year). Missing
+  // files (e.g. newly promoted clubs) fall back to the colored SVG shirt.
+  getJerseyPath(teamShortName, position) {
+    if (!teamShortName) {
       return null; // Will use fallback
     }
     const isGk = position === "GK";
-    // Leeds (11) is PNG, others are webp
-    const ext = teamId === 11 && !isGk ? "png" : "webp";
+    const ext = teamShortName === "LEE" && !isGk ? "png" : "webp";
     const suffix = isGk ? "-gk" : "";
-    return `/static/jerseys/${teamId}${suffix}.${ext}`;
+    return `/static/jerseys/${teamShortName}${suffix}.${ext}`;
   }
 
   renderFallbackJersey(color) {

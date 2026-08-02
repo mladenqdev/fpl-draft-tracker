@@ -411,6 +411,14 @@
               console.log("Service Worker registration failed:", err)
             );
         });
+
+        // A new SW took over (fresh deploy) - reload once to pick it up
+        let swRefreshed = false;
+        navigator.serviceWorker.addEventListener("controllerchange", () => {
+          if (swRefreshed) return;
+          swRefreshed = true;
+          window.location.reload();
+        });
       }
 
       // Pull to Refresh for PWA (especially iOS)

@@ -1,184 +1,43 @@
-# Caching Implementation
+# Caching
 
-## Overview
+All caching is in-memory via a single `node-cache` instance
+(`server/cache.js`). There is no Redis and no persistence — on Vercel each
+serverless instance has its own cache, and cold starts begin empty, so hit
+rates in production are best-effort rather than guaranteed.
 
-The FPL Draft Tracker now implements a comprehensive caching layer to handle multiple concurrent users without overwhelming the FPL API.
+## How it works
 
-## Why Caching?
+- `cache.wrap(key, fn, ttl)` is the only pattern in use: check the cache,
+  on miss run `fn`, store the result, return it.
+- Two layers: `server/api-client.js` caches raw upstream responses, and a
+  few expensive computed endpoints in `server/index.js` additionally cache
+  the whole processed response (`league:{id}:monthly`, `:bench`,
+  `:predictions`, `:transactions`, `:draft`, `:story`, `players:data:{id}`).
+- Upstream responses are validated before caching: the FPL APIs serve an
+  HTML "Game Updating" page with HTTP 200 during the yearly reset, and
+  `FPLDraftClient._get()` throws on any non-JSON payload so garbage never
+  enters the cache.
 
-Without caching, every user request would hit the FPL API directly:
-- ❌ Risk of rate limiting/IP bans
-- ❌ Slow response times
-- ❌ Unnecessary load on FPL's servers
-- ❌ Can't scale to multiple users
+## Two rules when touching cached code
 
-With caching:
-- ✅ Responses served from memory (milliseconds vs seconds)
-- ✅ Reduced API calls by 80-95%
-- ✅ Multiple users share cached data
-- ✅ Automatic cache expiration based on data type
+1. The cache is created with `useClones: false` — callers receive **shared
+   references**. Never sort or mutate a cached array/object in place; copy
+   first (`[...arr].sort()`).
+2. Never `cache.set` a value you haven't validated — a poisoned entry can
+   outlive an upstream outage by hours (see TTLs below).
 
-## Cache TTL (Time To Live)
+## TTLs
 
-Different data types have different cache durations:
+The source of truth is `CACHE_TTL` in `server/cache.js`. Summary of intent:
 
-| Data Type | TTL | Reason |
-|-----------|-----|--------|
-| **Bootstrap Data** | 24 hours | Player/team info rarely changes (only weekly) |
-| **Gameweek Dates** | 24 hours | Schedule is static (never changes) |
-| **League Details** | 1 hour | Standings update after each GW (weekly) |
-| **Live Data** | 30 seconds | Scores update during matches (FPL updates every 30s) |
-| **Fixture Stats** | 30 seconds | Stats update during matches |
-| **Player Expected Points** | 3 hours | Updated weekly by FPL |
-| **Bench Points** | 6 hours | Heavy computation (190+ API calls), changes weekly |
-| **Predictions** | 3 hours | Based on weekly EP data |
-| **Monthly Stats** | 1 hour | Historical data, changes weekly |
+| Group | Keys | TTL |
+|---|---|---|
+| Static-ish upstream | `BOOTSTRAP`, `GAMEWEEK_DATES`, `DRAFT_CHOICES` | 24h |
+| League data | `LEAGUE_DETAILS`, `ENTRY_HISTORY`, `TRANSACTIONS_RAW` | 1h |
+| Ownership | `ELEMENT_STATUS` | 15min |
+| Live | `LIVE_DATA`, `FIXTURE_STATS`, `ENTRY_EVENT` | 30s |
+| Computed features | `MONTHLY_STATS`, `SEASON_STORY`, `DRAFT_RECAP` | 1h |
+| Heavy computed | `BENCH_POINTS`, `TRANSACTIONS` | 6h |
+| Player data | `PLAYER_DATA`, `PREDICTIONS` | 3h |
 
-## Cached Endpoints
-
-### API Client (`server/api-client.js`)
-
-The following methods now use caching:
-
-```javascript
-// Static data
-getBootstrapStatic()     // Cache key: 'bootstrap:static'
-getFplBootstrap()        // Cache key: 'fpl:bootstrap'
-getGame()                // Cache key: 'game:current'
-
-// League data
-getLeagueDetails(id)     // Cache key: 'league:{id}:details'
-
-// Live data
-getEventLive(eventId)    // Cache key: 'event:{eventId}:live'
-getFixtures()            // Cache key: 'fixtures:all'
-getFixtureStats(id)      // Cache key: 'fixture:{id}:stats'
-```
-
-## Monitoring Cache Performance
-
-### Check Cache Stats
-
-Visit: `http://localhost:5050/api/cache/stats`
-
-Response example:
-```json
-{
-  "hits": 1250,
-  "misses": 150,
-  "sets": 150,
-  "hitRate": "89.29%",
-  "keys": 45,
-  "keyList": [
-    "bootstrap:static",
-    "league:12345:details",
-    "event:19:live",
-    "fixture:450:stats",
-    ...
-  ]
-}
-```
-
-### Understanding the Stats
-
-- **hits**: Requests served from cache (fast!)
-- **misses**: Requests that required API calls (slow)
-- **hitRate**: Percentage of requests served from cache (higher is better)
-- **keys**: Number of cached items
-- **keyList**: All cache keys currently stored
-
-### What's a Good Hit Rate?
-
-- **< 50%**: Low - cache TTLs might be too short
-- **50-80%**: Good - normal for mixed traffic
-- **> 80%**: Excellent - cache is working well
-- **> 95%**: Outstanding - most requests served from cache
-
-## Cache Invalidation
-
-Caches automatically expire based on TTL. You can also:
-
-### Clear Specific Cache
-```javascript
-import { cache } from './server/cache.js';
-
-// Clear a specific key
-cache.del('league:12345:details');
-
-// Clear all keys matching a pattern
-cache.delPattern('league:12345:*');
-```
-
-### Clear All Cache
-```javascript
-cache.flush();
-```
-
-## Example: Before vs After
-
-### Before Caching
-```
-User A loads league → API call (2s)
-User B loads league → API call (2s)
-User C loads league → API call (2s)
-User A refreshes   → API call (2s)
-
-Total: 4 API calls, 8 seconds
-```
-
-### After Caching (1 hour TTL)
-```
-User A loads league → API call (2s) → cached
-User B loads league → Cache hit (5ms)
-User C loads league → Cache hit (5ms)
-User A refreshes   → Cache hit (5ms)
-
-Total: 1 API call, 2.015 seconds
-Result: 75% fewer API calls, 4x faster!
-```
-
-## Technical Details
-
-### Implementation
-
-Uses `node-cache` package:
-- In-memory storage (fast)
-- Automatic TTL expiration
-- Thread-safe
-- Minimal overhead
-
-### Cache Manager (`server/cache.js`)
-
-Provides:
-- `get(key)` - Retrieve cached value
-- `set(key, value, ttl)` - Store value with TTL
-- `wrap(key, fn, ttl)` - Cache wrapper for async functions
-- `del(key)` - Delete specific key
-- `delPattern(pattern)` - Delete keys matching pattern
-- `flush()` - Clear all cache
-- `getStats()` - Get cache statistics
-
-### Memory Usage
-
-Typical memory footprint:
-- Empty cache: ~1 MB
-- With 50 cached items: ~5-10 MB
-- With 200 cached items: ~20-30 MB
-
-This is negligible for modern servers!
-
-## Best Practices
-
-1. **Monitor hit rate** regularly via `/api/cache/stats`
-2. **Adjust TTLs** if data feels stale or cache misses are high
-3. **Clear cache** after FPL updates (new gameweek, transfers, etc.)
-4. **Don't cache** user-specific data (each user has different teams)
-
-## Future Improvements
-
-Potential enhancements:
-- Redis for distributed caching (multi-server support)
-- Cache warming (pre-load popular data)
-- Conditional caching (different TTLs based on game state)
-- Cache compression for large datasets
-
+There is no event-driven invalidation — everything expires by TTL only.

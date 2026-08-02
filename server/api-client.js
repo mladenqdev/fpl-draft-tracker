@@ -20,14 +20,22 @@ export class FPLDraftClient {
     });
   }
 
+  // GET that refuses non-JSON payloads: during the yearly reset (and
+  // maintenance windows) the FPL APIs return an HTML "Game Updating" page
+  // with HTTP 200 - that must never be cached or treated as data.
+  async _get(url) {
+    const response = await this.client.get(url);
+    if (typeof response.data !== "object" || response.data === null) {
+      throw new Error("FPL is updating - live data is unavailable right now");
+    }
+    return response.data;
+  }
+
   async getBootstrapStatic() {
     return cache.wrap(
       "bootstrap:static",
       async () => {
-        const response = await this.client.get(
-          `${this.baseUrl}/bootstrap-static`
-        );
-        return response.data;
+        return this._get(`${this.baseUrl}/bootstrap-static`);
       },
       CACHE_TTL.BOOTSTRAP
     );
@@ -37,10 +45,7 @@ export class FPLDraftClient {
     return cache.wrap(
       `league:${leagueId}:details`,
       async () => {
-        const response = await this.client.get(
-          `${this.baseUrl}/league/${leagueId}/details`
-        );
-        return response.data;
+        return this._get(`${this.baseUrl}/league/${leagueId}/details`);
       },
       CACHE_TTL.LEAGUE_DETAILS
     );
@@ -50,10 +55,7 @@ export class FPLDraftClient {
     return cache.wrap(
       `league:${leagueId}:transactions:raw`,
       async () => {
-        const response = await this.client.get(
-          `${this.baseUrl}/draft/league/${leagueId}/transactions`
-        );
-        return response.data;
+        return this._get(`${this.baseUrl}/draft/league/${leagueId}/transactions`);
       },
       CACHE_TTL.TRANSACTIONS_RAW
     );
@@ -63,10 +65,7 @@ export class FPLDraftClient {
     return cache.wrap(
       `league:${leagueId}:draft-choices`,
       async () => {
-        const response = await this.client.get(
-          `${this.baseUrl}/draft/${leagueId}/choices`
-        );
-        return response.data;
+        return this._get(`${this.baseUrl}/draft/${leagueId}/choices`);
       },
       CACHE_TTL.DRAFT_CHOICES
     );
@@ -76,10 +75,7 @@ export class FPLDraftClient {
     return cache.wrap(
       `league:${leagueId}:element-status`,
       async () => {
-        const response = await this.client.get(
-          `${this.baseUrl}/league/${leagueId}/element-status`
-        );
-        return response.data;
+        return this._get(`${this.baseUrl}/league/${leagueId}/element-status`);
       },
       CACHE_TTL.ELEMENT_STATUS
     );
@@ -89,10 +85,7 @@ export class FPLDraftClient {
     return cache.wrap(
       `entry:${entryId}:event:${eventId}`,
       async () => {
-        const response = await this.client.get(
-          `${this.baseUrl}/entry/${entryId}/event/${eventId}`
-        );
-        return response.data;
+        return this._get(`${this.baseUrl}/entry/${entryId}/event/${eventId}`);
       },
       CACHE_TTL.ENTRY_EVENT
     );
@@ -102,10 +95,7 @@ export class FPLDraftClient {
     return cache.wrap(
       `entry:${entryId}:history`,
       async () => {
-        const response = await this.client.get(
-          `${this.baseUrl}/entry/${entryId}/history`
-        );
-        return response.data;
+        return this._get(`${this.baseUrl}/entry/${entryId}/history`);
       },
       CACHE_TTL.ENTRY_HISTORY
     );
@@ -115,8 +105,7 @@ export class FPLDraftClient {
     return cache.wrap(
       "game:current",
       async () => {
-        const response = await this.client.get(`${this.baseUrl}/game`);
-        return response.data;
+        return this._get(`${this.baseUrl}/game`);
       },
       CACHE_TTL.GAMEWEEK_DATES
     );
@@ -124,7 +113,8 @@ export class FPLDraftClient {
 
   async getCurrentGameweek() {
     const gameData = await this.getGame();
-    return gameData.current_event ?? 1;
+    // null before the season's first deadline - nothing played yet
+    return gameData.current_event ?? 0;
   }
 
   async getDeadlines() {
@@ -205,10 +195,7 @@ export class FPLDraftClient {
     return cache.wrap(
       `event:${eventId}:live`,
       async () => {
-        const response = await this.client.get(
-          `${this.baseUrl}/event/${eventId}/live`
-        );
-        return response.data;
+        return this._get(`${this.baseUrl}/event/${eventId}/live`);
       },
       CACHE_TTL.LIVE_DATA
     );
@@ -219,8 +206,7 @@ export class FPLDraftClient {
     return cache.wrap(
       "fixtures:all",
       async () => {
-        const response = await this.client.get(`${this.fplUrl}/fixtures/`);
-        return response.data;
+        return this._get(`${this.fplUrl}/fixtures/`);
       },
       CACHE_TTL.LIVE_DATA
     );
@@ -231,8 +217,8 @@ export class FPLDraftClient {
     return cache.wrap(
       `fixture:${fixtureId}:stats`,
       async () => {
-        const response = await this.client.get(`${this.fplUrl}/fixtures/`);
-        const fixture = response.data.find((f) => f.id === fixtureId);
+        const fixtures = await this._get(`${this.fplUrl}/fixtures/`);
+        const fixture = fixtures.find((f) => f.id === fixtureId);
         return fixture || null;
       },
       CACHE_TTL.FIXTURE_STATS
@@ -243,10 +229,7 @@ export class FPLDraftClient {
     return cache.wrap(
       "fpl:bootstrap",
       async () => {
-        const response = await this.client.get(
-          `${this.fplUrl}/bootstrap-static/`
-        );
-        return response.data;
+        return this._get(`${this.fplUrl}/bootstrap-static/`);
       },
       CACHE_TTL.BOOTSTRAP
     );
@@ -271,6 +254,7 @@ export class FPLDraftClient {
           epNext: parseFloat(p.ep_next) || 0,
           epThis: parseFloat(p.ep_this) || 0,
           webName: p.web_name ?? "",
+          team: p.team,
           form: parseFloat(p.form) || 0,
           news: p.news ?? "",
           chanceOfPlaying: p.chance_of_playing_next_round,
