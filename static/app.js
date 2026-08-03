@@ -665,12 +665,13 @@ class FPLDraftApp {
 
       // Player data cache is already cleared above (line 541)
 
-      // Load data for current tab if needed (for URL restoration)
-      this.loadCurrentTabData();
     } catch (error) {
       this.showError(error.message);
     } finally {
       this.showLoading(false);
+      // Runs even when the league fails to load (e.g. FPL updating) so
+      // league-independent tabs like Games and Player Data still work
+      this.loadCurrentTabData();
     }
   }
 
@@ -1944,7 +1945,8 @@ class FPLDraftApp {
       });
     };
 
-    const getBadge = (teamId) => `/static/badges/${teamId}.svg`;
+    // Badges keyed by short_name - numeric ids reshuffle every season
+    const getBadge = (shortName) => `/static/badges/${shortName}.svg`;
 
     const html = this.gamesData.schedule
       .map(
@@ -1981,7 +1983,7 @@ class FPLDraftApp {
                   <div class="team home">
                     <span class="team-name">${f.home_team_short}</span>
                     <img class="team-badge" src="${getBadge(
-                      f.home_team_id
+                      f.home_team_short
                     )}" alt="${
                 f.home_team_short
               }" onerror="this.style.display='none'">
@@ -1989,7 +1991,7 @@ class FPLDraftApp {
                   <div class="game-center">${scoreOrTime}</div>
                   <div class="team away">
                     <img class="team-badge" src="${getBadge(
-                      f.away_team_id
+                      f.away_team_short
                     )}" alt="${
                 f.away_team_short
               }" onerror="this.style.display='none'">

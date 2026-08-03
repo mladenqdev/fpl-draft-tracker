@@ -45,11 +45,17 @@ Promoted for 2026/27: **COV (Coventry), HUL (Hull), IPS (Ipswich)**.
 Relegated: BUR, WHU, WOL (their files/colors can stay; they're harmless and
 Legacy uses none of them).
 
-- **Jerseys:** add `static/jerseys/COV.webp`, `COV-gk.webp`, `HUL.webp`,
-  `HUL-gk.webp`, `IPS.webp`, `IPS-gk.webp` (any consistent source, ~150px
-  wide, transparent background, same style as existing files). Until the
-  files exist, those players show the colored fallback shirt — works, just
-  less pretty.
+- **Jerseys + badges: DONE (Aug 2026).** Downloaded from the official
+  sources, keyed by the club's permanent `code` from the FPL bootstrap
+  (`teams[].code` — stable across seasons, unlike the numeric ids):
+  - badge: `https://resources.premierleague.com/premierleague25/badges-alt/{code}.svg`
+    (the current set; the older `premierleague/badges/t{code}.svg` also works
+    but can serve outdated crests)
+  - shirt: `https://fantasy.premierleague.com/dist/img/shirts/standard/shirt_{code}-110.webp`
+    (GK variant: `shirt_{code}_1-110.webp`)
+  - 2026/27 codes: COV=9, HUL=88, IPS=40
+  Use the same recipe for future promotions. If FPL refreshes the shirt art
+  once the new-season kits drop, re-download the three shirts then.
 - **Colors:** `TEAM_COLORS` in `server/data-processor.js` already has COV,
   HUL and IPS. Sanity-check the shades against the real kits once seen.
 
