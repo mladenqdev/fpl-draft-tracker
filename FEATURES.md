@@ -263,3 +263,41 @@ so Android no longer letterboxes the icon on white. App renamed
   `has_fixtures` duplicate key dropped (`live_status` is the API), dead CSS
   purged, service worker reloads the page once after a new deploy takes
   over (previously users kept the stale shell for one extra visit).
+
+---
+
+# August 2026 — Assets + pre-season empty states
+
+## Badges and jerseys keyed by short_name
+
+`static/badges/` was still keyed by the numeric team id, so after the yearly
+id reshuffle Ipswich wore Liverpool's crest, Coventry wore Chelsea's, and so
+on. Both badges and jerseys are now `{SHORT_NAME}.svg` / `.webp`, matching
+`TEAM_COLORS`. COV, HUL and IPS assets were downloaded and committed.
+
+Recipe for future promotions (keyed by the club's permanent FPL `code` from
+`teams[].code`, which — unlike the id — never changes) lives in
+`SEASON-START.md` §4.
+
+While re-keying, four clubs turned out to be rotated in the *old* numeric
+mapping too (BHA/BOU/BRE/BUR): the FPL id order is not strictly alphabetical.
+Verified visually club-by-club, all 20 correct.
+
+## Pre-season empty states
+
+Before GW1 the upstream `total_points` on every element still holds **last
+season's** figures, and the league endpoints return series with no gameweeks.
+Three tabs rendered that as if it were real data:
+
+- **Race** — `series` was non-empty (3 managers) while `gws` was `[]`, so the
+  old guard passed and drew a full-height chart with no lines. Now gated on
+  `gws.length`.
+- **Bench Pts** — rendered three all-zero rows. Now gated on `current_gw`.
+- **Draft** — the worst of the three: "Best draft: 2188 pts" and the per-pick
+  points were last season's totals. The board still renders (it is real), but
+  points are hidden and the summary card reads "Draft complete — points,
+  steals and busts appear once GW1 has been played". Gated on
+  `draftData.current_gw > 0`, which the Legacy snapshots satisfy (38), so the
+  shared `buildDraftRecapHtml()` is unaffected there.
+
+All three unlock by themselves once GW1 is processed — no follow-up change.

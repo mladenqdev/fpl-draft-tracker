@@ -790,13 +790,28 @@ class FPLDraftApp {
   buildDraftRecapHtml(draftData) {
     const { managers, steals, busts, rounds } = draftData;
 
+    // Before GW1 the upstream player totals still hold last season's points,
+    // so every points figure here is meaningless until the season is underway.
+    const seasonStarted = (draftData.current_gw ?? 0) > 0;
+
     const bestDraft = [...managers].sort(
       (a, b) => b.total_drafted_points - a.total_drafted_points
     )[0];
     const topSteal = steals[0];
     const topBust = busts[0];
 
-    const summaryCards = `
+    const summaryCards = !seasonStarted
+      ? `
+      <div class="draft-summary-grid">
+        <div class="draft-summary-card">
+          <div class="draft-summary-label">📋 Draft complete</div>
+          <div class="draft-summary-detail">
+            Points, steals and busts appear once GW1 has been played
+          </div>
+        </div>
+      </div>
+    `
+      : `
       <div class="draft-summary-grid">
         ${
           !draftData.hindsight_available
@@ -908,7 +923,11 @@ class FPLDraftApp {
               pick.position
             }</span>
                   <span class="draft-pick-team">${pick.team}</span>
-                  <span class="draft-pick-pts">${pick.season_points} pts</span>
+                  ${
+                    seasonStarted
+                      ? `<span class="draft-pick-pts">${pick.season_points} pts</span>`
+                      : ""
+                  }
                 </span>
               </div>`;
           })
@@ -969,6 +988,12 @@ class FPLDraftApp {
     if (!this.raceData || !this.raceData.series?.length) {
       this.raceContainer.innerHTML =
         '<p class="empty-state">No race data available</p>';
+      return;
+    }
+
+    if (!this.raceData.gws?.length) {
+      this.raceContainer.innerHTML =
+        '<p class="empty-state">The race starts once GW1 has been played</p>';
       return;
     }
 
@@ -2317,6 +2342,12 @@ class FPLDraftApp {
     if (!this.benchData || !this.benchData.entries) {
       this.benchStatsContainer.innerHTML =
         '<p class="empty-state">No bench data available</p>';
+      return;
+    }
+
+    if (!this.benchData.current_gw) {
+      this.benchStatsContainer.innerHTML =
+        '<p class="empty-state">No bench points until GW1 has been played</p>';
       return;
     }
 

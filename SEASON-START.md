@@ -7,19 +7,24 @@ GW2 Aug 28), so the first monthly cash settles after GW2.
 The companion doc for the OTHER end of the season (snapshotting before the
 July wipe) is the checklist in `FEATURES.md`.
 
-## 1. When draft.premierleague.com wakes up (any day now)
+**Status: steps 1–4 are DONE for 2026/27** (see the ✅ notes). Steps 5–8 are
+the remaining live checks. Keep the step text for next August.
 
-The API currently returns a "Game Updating" HTML page on every endpoint.
-Check with:
+## 1. When draft.premierleague.com wakes up ✅
+
+The API returns a "Game Updating" HTML page on every endpoint during the
+yearly reset. Check with:
 
 ```bash
 curl -s https://draft.premierleague.com/api/game | head -c 100
 ```
 
-JSON = it's back. (The app now degrades gracefully either way — the
-`_get()` guard throws "FPL is updating" instead of rendering garbage.)
+JSON = it's back. (The app degrades gracefully either way — the `_get()`
+guard throws "FPL is updating" instead of rendering garbage.)
 
-## 2. Create the league, capture the ids
+✅ Back online since **Aug 3, 2026**.
+
+## 2. Create the league, capture the ids ✅
 
 - Create the 2026/27 draft league on draft.premierleague.com and note the
   **new league id** (the old 20295 is gone forever).
@@ -28,7 +33,10 @@ JSON = it's back. (The app now degrades gracefully either way — the
   (`league_entries[].entry_id`) and update the "Season status" section of
   `.claude/CLAUDE.md` so future sessions know them.
 
-## 3. Point the app at the new league
+✅ League **390** ("fpl ps"), scoring **classic**, drafted Aug 15.
+Entry ids: Mladen **781**, Uroš **195976**, Aleksandar **196788**.
+
+## 3. Point the app at the new league ✅
 
 Pick one:
 
@@ -39,7 +47,11 @@ Pick one:
 Remember: the server-configured league always wins on page load — typing an
 id in the UI is temporary by design.
 
-## 4. Assets for the new clubs
+✅ Done via `server/config.js` (there is no `LEAGUE_ID` env var on Vercel —
+if one is ever added it silently wins, so check there first when the app
+shows the wrong league).
+
+## 4. Assets for the new clubs ✅
 
 Promoted for 2026/27: **COV (Coventry), HUL (Hull), IPS (Ipswich)**.
 Relegated: BUR, WHU, WOL (their files/colors can stay; they're harmless and
@@ -65,6 +77,19 @@ Legacy uses none of them).
   Steals/busts stay locked until GW19 by design (`HINDSIGHT_MIN_GW`).
 - Confirm **Standings** shows three 0-point entries and Cash column shows
   "–"/0 everywhere (nothing may settle before a ball is kicked).
+
+**Expected pre-season empty states (not bugs).** Until GW1 is processed the
+upstream `total_points` still holds *last season's* figures, so these tabs
+deliberately show a placeholder instead of the data:
+
+| Tab | Shows |
+|---|---|
+| Standings → Race | "The race starts once GW1 has been played" |
+| Stats → Bench Pts | "No bench points until GW1 has been played" |
+| Stats → Draft | board visible, no points, "Draft complete" card |
+
+All three unlock automatically on `current_gw > 0` — if they are still
+empty after GW1 is final, that is a real bug.
 
 ## 6. Smoke test on deploy (10 minutes)
 
