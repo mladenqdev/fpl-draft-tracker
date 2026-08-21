@@ -301,3 +301,37 @@ Three tabs rendered that as if it were real data:
   shared `buildDraftRecapHtml()` is unaffected there.
 
 All three unlock by themselves once GW1 is processed — no follow-up change.
+
+---
+
+# August 2026 — Guest league support
+
+The app can now track any draft league, not just ours (motivated by Uroš's
+second league). The server was already fully parameterized by league id;
+what changed is the client's relationship to the configured league.
+
+## Home vs guest leagues
+
+- The server-configured league (`server/config.js`, currently 390) is the
+  **home** league — a default, no longer an override. `/api/config` returns
+  `home_league_id` + `home_league_name` (fetched via the cached league
+  details call).
+- League-specific features are **home-only**, driven by a
+  `body.guest-league` class: the Cash column (Season + Monthly — our money
+  agreement assumes exactly 3 managers) and the Legacy sub-tab (our
+  history). Deep-linking `#standings/legacy` in a guest league bounces to
+  Season.
+- Everything else (standings, monthly, race, stats, live, autosubs) works
+  for any league of any size. `RACE_COLORS` grew to 8 distinct colors
+  (draft leagues cap at 8 managers).
+
+## First-visit chooser + league switcher
+
+- Empty `localStorage` → a "Pick your league" card (home league button, or
+  enter any id); the rest of the UI stays hidden until a league is picked
+  (`body.choosing-league`). The choice persists — `localStorage` now WINS
+  over the server default, so guests stay in their league across visits.
+- Header shows **league chips** once 2+ leagues are known: home league +
+  up to 3 recent guest leagues, labeled by real league names
+  (`fpl_recent_leagues` in localStorage). One tap switches; cash/legacy
+  appear and disappear accordingly.

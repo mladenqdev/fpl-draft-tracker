@@ -139,10 +139,22 @@ app.get('/', (req, res) => {
 
 // API Routes
 
-app.get('/api/config', (req, res) => {
+app.get('/api/config', async (req, res) => {
+  // The configured league is the "home" league, not an override - the client
+  // keeps league-specific features (cash, legacy) exclusive to it and shows
+  // first-time visitors a chooser instead of silently loading it
+  let homeName = null;
+  try {
+    const details = await client.getLeagueDetails(config.LEAGUE_ID);
+    homeName = details.league?.name ?? null;
+  } catch {
+    // league name is cosmetic (chooser button label) - fine without it
+  }
   res.json({
     configured: config.isConfigured(),
-    league_id: config.LEAGUE_ID
+    league_id: config.LEAGUE_ID,
+    home_league_id: config.LEAGUE_ID,
+    home_league_name: homeName
   });
 });
 

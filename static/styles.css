@@ -4346,3 +4346,119 @@ body {
   }
   .col-cash { width: 80px; }
 }
+/* League switcher chips (home league + recent guest leagues) */
+.league-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 14px;
+}
+
+.league-chips.hidden {
+  display: none;
+}
+
+.league-chip {
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  border-radius: 999px;
+  padding: 5px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.league-chip:hover {
+  color: var(--text-primary);
+  border-color: var(--accent-secondary);
+}
+
+.league-chip.active {
+  background: linear-gradient(135deg, var(--accent-primary), #5c0066);
+  border-color: #5c0066;
+  color: var(--text-primary);
+}
+
+/* Guest leagues: cash and legacy are home-league agreements only */
+body.guest-league .col-cash,
+body.guest-league .cash-cell {
+  display: none;
+}
+
+body.guest-league .sub-tab[data-subtab="legacy"] {
+  display: none;
+}
+
+/* First-visit league chooser */
+.league-chooser {
+  margin-bottom: 24px;
+}
+
+.league-chooser.hidden {
+  display: none;
+}
+
+.chooser-card {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 16px;
+  padding: 32px 24px;
+  max-width: 420px;
+  margin: 24px auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  text-align: center;
+}
+
+.chooser-card h2 {
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.chooser-home-btn {
+  width: 100%;
+  padding: 12px;
+  font-size: 16px;
+}
+
+.chooser-divider {
+  color: var(--text-muted);
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+
+.chooser-custom {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+}
+
+.chooser-custom input {
+  flex: 1;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 10px 14px;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 14px;
+}
+
+.chooser-custom input:focus {
+  outline: none;
+  border-color: var(--accent-primary);
+}
+
+/* While the first-visit chooser is up, the rest of the app stays hidden */
+body.choosing-league .tabs,
+body.choosing-league .content,
+body.choosing-league .league-banner,
+body.choosing-league .league-selector {
+  display: none;
+}

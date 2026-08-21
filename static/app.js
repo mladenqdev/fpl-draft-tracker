@@ -35,6 +35,10 @@ const LAST_GW = 38;
 class FPLDraftApp {
   constructor() {
     this.leagueId = null;
+    // The server-configured league is the "home" league: cash + legacy are
+    // agreements specific to it and hide for any other (guest) league
+    this.homeLeagueId = "";
+    this.isHomeLeague = true;
     this.currentTab = "standings";
     this.currentStandingsSubTab = "season";
     this.currentStatsSubTab = "playerdata";
@@ -83,6 +87,7 @@ class FPLDraftApp {
     // DOM elements
     this.leagueInput = document.getElementById("leagueId");
     this.loadBtn = document.getElementById("loadLeague");
+    this.leagueChips = document.getElementById("leagueChips");
     this.leagueInfo = document.getElementById("leagueInfo");
     this.leagueName = document.getElementById("leagueName");
     this.currentGw = document.getElementById("currentGw");
@@ -498,7 +503,12 @@ class FPLDraftApp {
 
         // Handle standings sub-tabs
         if (mainTab === "standings" && subTab) {
-          const validStandingsSubTabs = ["season", "monthly", "race", "legacy"];
+          const validStandingsSubTabs = [
+        "season",
+        "monthly",
+        "race",
+        ...(this.isHomeLeague ? ["legacy"] : []),
+      ];
           if (validStandingsSubTabs.includes(subTab)) {
             this.currentStandingsSubTab = subTab;
             document
@@ -546,7 +556,12 @@ class FPLDraftApp {
       } else {
         this.switchTab(mainTab, false);
         if (mainTab === "standings" && subTab) {
-          const validStandingsSubTabs = ["season", "monthly", "race", "legacy"];
+          const validStandingsSubTabs = [
+        "season",
+        "monthly",
+        "race",
+        ...(this.isHomeLeague ? ["legacy"] : []),
+      ];
           if (validStandingsSubTabs.includes(subTab)) {
             this.switchStandingsSubTab(subTab, false);
           }
@@ -583,20 +598,124 @@ class FPLDraftApp {
     try {
       const response = await fetch("/api/config");
       const config = await response.json();
+      this.homeLeagueId = String(config.home_league_id ?? config.league_id ?? "");
+      this.homeLeagueName = config.home_league_name ?? null;
 
-      if (config.configured && config.league_id) {
-        this.leagueInput.value = config.league_id;
+      // A league the user picked earlier wins over the server default, so
+      // guests (other leagues using this app) stay in their own league.
+      // First-time visitors get a chooser instead of a silent default.
+      const savedLeague = localStorage.getItem("fpl_league_id");
+      if (savedLeague) {
+        this.leagueInput.value = savedLeague;
         this.loadLeague();
-      } else {
-        // Check localStorage
-        const savedLeague = localStorage.getItem("fpl_league_id");
-        if (savedLeague) {
-          this.leagueInput.value = savedLeague;
-        }
+      } else if (this.homeLeagueId) {
+        this.renderLeagueChooser();
       }
     } catch (e) {
       console.error("Failed to check config:", e);
     }
+  }
+
+  // First visit on this device: pick the home league or enter another id.
+  // Whatever gets loaded is saved, so this shows at most once.
+  renderLeagueChooser() {
+    const el = document.getElementById("leagueChooser");
+    if (!el) return;
+    el.classList.remove("hidden");
+    // Chooser-only view: tabs and content stay hidden until a league is picked
+    document.body.classList.add("choosing-league");
+    el.innerHTML = `
+      <div class="chooser-card">
+        <h2>Pick your league</h2>
+        <button class="btn btn-primary chooser-home-btn">
+          ${this.escapeHtml(this.homeLeagueName ?? `League ${this.homeLeagueId}`)}
+        </button>
+        <div class="chooser-divider">or</div>
+        <div class="chooser-custom">
+          <input type="text" id="chooserLeagueId" placeholder="Enter league ID" />
+          <button class="btn btn-primary chooser-load-btn">Load</button>
+        </div>
+      </div>`;
+    el.querySelector(".chooser-home-btn").addEventListener("click", () => {
+      this.leagueInput.value = this.homeLeagueId;
+      this.loadLeague();
+    });
+    const customInput = el.querySelector("#chooserLeagueId");
+    const loadCustom = () => {
+      const id = customInput.value.trim();
+      if (!id) return;
+      this.leagueInput.value = id;
+      this.loadLeague();
+    };
+    el.querySelector(".chooser-load-btn").addEventListener("click", loadCustom);
+    customInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") loadCustom();
+    });
+  }
+
+  // Recently used leagues, newest first: [{ id, name }]
+  _recentLeagues() {
+    try {
+      const list = JSON.parse(localStorage.getItem("fpl_recent_leagues"));
+      return Array.isArray(list) ? list : [];
+    } catch {
+      return [];
+    }
+  }
+
+  _rememberLeague(id, name) {
+    const list = this._recentLeagues().filter((l) => l.id !== id);
+    const prev = this._recentLeagues().find((l) => l.id === id);
+    list.unshift({ id, name: name ?? prev?.name ?? null });
+    try {
+      localStorage.setItem(
+        "fpl_recent_leagues",
+        JSON.stringify(list.slice(0, 4))
+      );
+    } catch {}
+  }
+
+  // One-tap league switcher: home league first, then recent guest leagues
+  renderLeagueChips() {
+    if (!this.leagueChips) return;
+    const recents = this._recentLeagues().filter(
+      (l) => l.id !== this.homeLeagueId
+    );
+    const chips = [];
+    if (this.homeLeagueId) {
+      const home = this._recentLeagues().find(
+        (l) => l.id === this.homeLeagueId
+      );
+      chips.push({
+        id: this.homeLeagueId,
+        name: home?.name ?? this.homeLeagueName ?? null,
+      });
+    }
+    chips.push(...recents);
+
+    if (chips.length < 2) {
+      this.leagueChips.classList.add("hidden");
+      return;
+    }
+    this.leagueChips.classList.remove("hidden");
+    this.leagueChips.innerHTML = chips
+      .map(
+        (c) => `
+        <button class="league-chip ${
+          c.id === this.leagueId ? "active" : ""
+        }" data-league-id="${this.escapeHtml(c.id)}">
+          ${this.escapeHtml(c.name ?? `League ${c.id}`)}
+        </button>`
+      )
+      .join("");
+    this.leagueChips.querySelectorAll(".league-chip").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const id = btn.dataset.leagueId;
+        if (id === this.leagueId) return;
+        this.leagueInput.value = id;
+        this.loadLeague();
+      });
+    });
   }
 
   async loadLeague() {
@@ -608,6 +727,18 @@ class FPLDraftApp {
 
     this.leagueId = leagueId;
     localStorage.setItem("fpl_league_id", leagueId);
+    document.getElementById("leagueChooser")?.classList.add("hidden");
+    document.body.classList.remove("choosing-league");
+
+    this.isHomeLeague =
+      !this.homeLeagueId || leagueId === this.homeLeagueId;
+    document.body.classList.toggle("guest-league", !this.isHomeLeague);
+    // Legacy is home-league only; bounce guests onto Season
+    if (!this.isHomeLeague && this.currentStandingsSubTab === "legacy") {
+      this.switchStandingsSubTab("season");
+    }
+    this._rememberLeague(leagueId);
+    this.renderLeagueChips();
 
     // Reset stats data when loading new league
     this.benchData = null;
@@ -656,6 +787,11 @@ class FPLDraftApp {
       this.leagueName.textContent = info.name;
       this.currentGw.textContent = `GW ${gwData.current_gameweek || "-"}`;
       this.leagueInfo.classList.remove("hidden");
+
+      if (info.name) {
+        this._rememberLeague(this.leagueId, info.name);
+        this.renderLeagueChips();
+      }
 
       this.standingsData = standings;
       this.monthlyData = monthly;
@@ -976,7 +1112,17 @@ class FPLDraftApp {
   }
 
   // Fixed per-entry palette (validated for CVD + dark surface contrast)
-  static RACE_COLORS = ["#059669", "#d97706", "#7c3aed"];
+  // Draft leagues allow up to 8 managers - one distinct color each
+  static RACE_COLORS = [
+    "#059669",
+    "#d97706",
+    "#7c3aed",
+    "#db2777",
+    "#0284c7",
+    "#ca8a04",
+    "#dc2626",
+    "#4b5563",
+  ];
 
   raceSeriesColor(series) {
     return FPLDraftApp.RACE_COLORS[
@@ -2293,7 +2439,7 @@ class FPLDraftApp {
                                 <th>Team</th>
                                 <th>Manager</th>
                                 <th>Points</th>
-                                <th>Cash</th>
+                                <th class="col-cash">Cash</th>
                             </tr>
                         </thead>
                         <tbody>
