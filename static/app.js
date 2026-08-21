@@ -699,23 +699,44 @@ class FPLDraftApp {
     }
     this.leagueChips.classList.remove("hidden");
     this.leagueChips.innerHTML = chips
-      .map(
-        (c) => `
+      .map((c) => {
+        // Home never leaves; the active league must be switched away first
+        const removable =
+          c.id !== this.homeLeagueId && c.id !== this.leagueId;
+        return `
         <button class="league-chip ${
           c.id === this.leagueId ? "active" : ""
         }" data-league-id="${this.escapeHtml(c.id)}">
-          ${this.escapeHtml(c.name ?? `League ${c.id}`)}
-        </button>`
-      )
+          ${this.escapeHtml(c.name ?? `League ${c.id}`)}${
+          removable
+            ? '<span class="chip-remove" title="Remove league">×</span>'
+            : ""
+        }
+        </button>`;
+      })
       .join("");
     this.leagueChips.querySelectorAll(".league-chip").forEach((btn) => {
-      btn.addEventListener("click", () => {
+      btn.addEventListener("click", (e) => {
         const id = btn.dataset.leagueId;
+        if (e.target.closest(".chip-remove")) {
+          this._forgetLeague(id);
+          this.renderLeagueChips();
+          return;
+        }
         if (id === this.leagueId) return;
         this.leagueInput.value = id;
         this.loadLeague();
       });
     });
+  }
+
+  _forgetLeague(id) {
+    try {
+      localStorage.setItem(
+        "fpl_recent_leagues",
+        JSON.stringify(this._recentLeagues().filter((l) => l.id !== id))
+      );
+    } catch {}
   }
 
   async loadLeague() {

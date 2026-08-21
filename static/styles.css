@@ -4462,3 +4462,15 @@ body.choosing-league .league-banner,
 body.choosing-league .league-selector {
   display: none;
 }
+
+.chip-remove {
+  display: inline-block;
+  margin-left: 7px;
+  color: var(--text-muted);
+  font-weight: 700;
+}
+
+.league-chip:hover .chip-remove,
+.chip-remove:hover {
+  color: var(--text-primary);
+}
