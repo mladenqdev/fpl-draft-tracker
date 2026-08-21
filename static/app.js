@@ -599,16 +599,15 @@ class FPLDraftApp {
       const response = await fetch("/api/config");
       const config = await response.json();
       this.homeLeagueId = String(config.home_league_id ?? config.league_id ?? "");
-      this.homeLeagueName = config.home_league_name ?? null;
 
-      // A league the user picked earlier wins over the server default, so
-      // guests (other leagues using this app) stay in their own league.
-      // First-time visitors get a chooser instead of a silent default.
+      // Whatever league was used last on this device loads again; first-time
+      // visitors just get asked for a league id. The home league is never
+      // advertised - regulars carry it in localStorage already.
       const savedLeague = localStorage.getItem("fpl_league_id");
       if (savedLeague) {
         this.leagueInput.value = savedLeague;
         this.loadLeague();
-      } else if (this.homeLeagueId) {
+      } else {
         this.renderLeagueChooser();
       }
     } catch (e) {
@@ -616,8 +615,8 @@ class FPLDraftApp {
     }
   }
 
-  // First visit on this device: pick the home league or enter another id.
-  // Whatever gets loaded is saved, so this shows at most once.
+  // First visit on this device: ask for a league id. Whatever gets loaded
+  // is saved, so this shows at most once.
   renderLeagueChooser() {
     const el = document.getElementById("leagueChooser");
     if (!el) return;
@@ -626,20 +625,16 @@ class FPLDraftApp {
     document.body.classList.add("choosing-league");
     el.innerHTML = `
       <div class="chooser-card">
-        <h2>Pick your league</h2>
-        <button class="btn btn-primary chooser-home-btn">
-          ${this.escapeHtml(this.homeLeagueName ?? `League ${this.homeLeagueId}`)}
-        </button>
-        <div class="chooser-divider">or</div>
+        <h2>Enter your league ID</h2>
+        <p class="chooser-hint">
+          Find it in the network requests on draft.premierleague.com, or ask
+          whoever runs your league
+        </p>
         <div class="chooser-custom">
-          <input type="text" id="chooserLeagueId" placeholder="Enter league ID" />
+          <input type="text" id="chooserLeagueId" placeholder="League ID" />
           <button class="btn btn-primary chooser-load-btn">Load</button>
         </div>
       </div>`;
-    el.querySelector(".chooser-home-btn").addEventListener("click", () => {
-      this.leagueInput.value = this.homeLeagueId;
-      this.loadLeague();
-    });
     const customInput = el.querySelector("#chooserLeagueId");
     const loadCustom = () => {
       const id = customInput.value.trim();
@@ -675,34 +670,27 @@ class FPLDraftApp {
     } catch {}
   }
 
-  // One-tap league switcher: home league first, then recent guest leagues
+  // One-tap league switcher built from leagues visited on THIS device -
+  // the home league is only pinned first if it was actually loaded here,
+  // so guests from other leagues never see it
   renderLeagueChips() {
     if (!this.leagueChips) return;
-    const recents = this._recentLeagues().filter(
-      (l) => l.id !== this.homeLeagueId
-    );
+    const recents = this._recentLeagues();
+    const home = recents.find((l) => l.id === this.homeLeagueId);
     const chips = [];
-    if (this.homeLeagueId) {
-      const home = this._recentLeagues().find(
-        (l) => l.id === this.homeLeagueId
-      );
-      chips.push({
-        id: this.homeLeagueId,
-        name: home?.name ?? this.homeLeagueName ?? null,
-      });
-    }
-    chips.push(...recents);
+    if (home) chips.push(home);
+    chips.push(...recents.filter((l) => l.id !== this.homeLeagueId));
 
     if (chips.length < 2) {
       this.leagueChips.classList.add("hidden");
+      this.leagueChips.innerHTML = "";
       return;
     }
     this.leagueChips.classList.remove("hidden");
     this.leagueChips.innerHTML = chips
       .map((c) => {
-        // Home never leaves; the active league must be switched away first
-        const removable =
-          c.id !== this.homeLeagueId && c.id !== this.leagueId;
+        // The active league must be switched away from before removal
+        const removable = c.id !== this.leagueId;
         return `
         <button class="league-chip ${
           c.id === this.leagueId ? "active" : ""

@@ -327,11 +327,14 @@ what changed is the client's relationship to the configured league.
 
 ## First-visit chooser + league switcher
 
-- Empty `localStorage` → a "Pick your league" card (home league button, or
-  enter any id); the rest of the UI stays hidden until a league is picked
-  (`body.choosing-league`). The choice persists — `localStorage` now WINS
-  over the server default, so guests stay in their league across visits.
-- Header shows **league chips** once 2+ leagues are known: home league +
-  up to 3 recent guest leagues, labeled by real league names
-  (`fpl_recent_leagues` in localStorage). One tap switches; cash/legacy
-  appear and disappear accordingly.
+- Empty `localStorage` → an "Enter your league ID" card; the rest of the UI
+  stays hidden until a league is loaded (`body.choosing-league`). The home
+  league is **never advertised anywhere** — regulars already carry
+  `fpl_league_id` in localStorage from prior use (on a fresh device they
+  type 390 once). `localStorage` WINS over the server default, so everyone
+  lands in their own league on every visit.
+- Header shows **league chips** once 2+ leagues are known — built strictly
+  from leagues loaded on that device (`fpl_recent_leagues`, last 4, real
+  names), home pinned first when present. One tap switches; every
+  non-active chip has an × to forget the league; cash/legacy appear and
+  disappear with the league.

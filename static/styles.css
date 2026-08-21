@@ -4420,17 +4420,10 @@ body.guest-league .sub-tab[data-subtab="legacy"] {
   font-weight: 700;
 }
 
-.chooser-home-btn {
-  width: 100%;
-  padding: 12px;
-  font-size: 16px;
-}
-
-.chooser-divider {
+.chooser-hint {
   color: var(--text-muted);
   font-size: 13px;
-  text-transform: uppercase;
-  letter-spacing: 1px;
+  line-height: 1.5;
 }
 
 .chooser-custom {
