@@ -3601,6 +3601,15 @@ class FPLDraftApp {
     return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
   }
 
+  // The SW is registered under /static/ scope, so it does NOT control the root
+  // page and navigator.serviceWorker.ready would never resolve here. Grab the
+  // active registration directly - push works regardless of the SW's scope.
+  async swRegistration() {
+    if (!("serviceWorker" in navigator)) return null;
+    const regs = await navigator.serviceWorker.getRegistrations();
+    return regs.find((r) => r.active) || regs[0] || null;
+  }
+
   setupNotifyButton() {
     const btn = document.getElementById("liveNotifyBtn");
     if (!btn) return;
@@ -3663,7 +3672,8 @@ class FPLDraftApp {
         this.updateNotifyButton();
         return;
       }
-      const reg = await navigator.serviceWorker.ready;
+      const reg = await this.swRegistration();
+      if (!reg) throw new Error("no active service worker registration");
       let sub = await reg.pushManager.getSubscription();
       if (!sub) {
         sub = await reg.pushManager.subscribe({
@@ -3688,8 +3698,8 @@ class FPLDraftApp {
 
   async disablePush() {
     try {
-      const reg = await navigator.serviceWorker.ready;
-      const sub = await reg.pushManager.getSubscription();
+      const reg = await this.swRegistration();
+      const sub = reg ? await reg.pushManager.getSubscription() : null;
       if (sub) {
         await fetch("/api/push/subscribe", {
           method: "DELETE",
@@ -3712,8 +3722,8 @@ class FPLDraftApp {
     if (!this.isPushSupported() || !this.liveEntryId) return;
     if (Notification.permission !== "granted") return;
     try {
-      const reg = await navigator.serviceWorker.ready;
-      const sub = await reg.pushManager.getSubscription();
+      const reg = await this.swRegistration();
+      const sub = reg ? await reg.pushManager.getSubscription() : null;
       if (!sub) return;
       await fetch("/api/push/subscribe", {
         method: "POST",
