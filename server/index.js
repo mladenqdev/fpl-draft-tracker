@@ -4,6 +4,7 @@
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import axios from 'axios';
 import rateLimit from 'express-rate-limit';
 import { config } from './config.js';
 import { FPLDraftClient } from './api-client.js';
@@ -146,8 +147,74 @@ app.get('/api/config', (req, res) => {
   res.json({
     configured: config.isConfigured(),
     league_id: config.LEAGUE_ID,
-    home_league_id: config.LEAGUE_ID
+    home_league_id: config.LEAGUE_ID,
+    vapid_public_key: config.VAPID_PUBLIC_KEY,
+    push_enabled: config.pushConfigured()
   });
+});
+
+// ============== PUSH SUBSCRIPTIONS (Supabase-backed) ==============
+// The browser posts its PushSubscription here; we persist it (keyed by
+// endpoint) so the Supabase cron/edge function can deliver live-event
+// notifications for the currently selected team. The service role key stays
+// server-side - the browser never talks to Supabase directly.
+async function supabaseRest(pathAndQuery, { method = 'GET', body } = {}) {
+  return axios({
+    url: `${config.SUPABASE_URL}/rest/v1/${pathAndQuery}`,
+    method,
+    data: body,
+    headers: {
+      apikey: config.SUPABASE_SERVICE_ROLE_KEY,
+      Authorization: `Bearer ${config.SUPABASE_SERVICE_ROLE_KEY}`,
+      'Content-Type': 'application/json',
+      Prefer: 'resolution=merge-duplicates,return=minimal'
+    },
+    timeout: 10000
+  });
+}
+
+app.post('/api/push/subscribe', express.json(), async (req, res) => {
+  if (!config.pushConfigured()) {
+    return res.status(503).json({ error: 'Push not configured' });
+  }
+  const { subscription, entry_id } = req.body || {};
+  const entryId = parseInt(entry_id, 10);
+  if (!subscription || !subscription.endpoint || !Number.isInteger(entryId)) {
+    return res.status(400).json({ error: 'Invalid subscription payload' });
+  }
+  try {
+    await supabaseRest('push_subscriptions?on_conflict=endpoint', {
+      method: 'POST',
+      body: {
+        endpoint: subscription.endpoint,
+        subscription,
+        league_id: parseInt(config.LEAGUE_ID, 10),
+        entry_id: entryId
+      }
+    });
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('push subscribe failed:', err.response?.data || err.message);
+    res.status(502).json({ error: 'Failed to save subscription' });
+  }
+});
+
+app.delete('/api/push/subscribe', express.json(), async (req, res) => {
+  if (!config.pushConfigured()) {
+    return res.status(503).json({ error: 'Push not configured' });
+  }
+  const { endpoint } = req.body || {};
+  if (!endpoint) return res.status(400).json({ error: 'Missing endpoint' });
+  try {
+    await supabaseRest(
+      `push_subscriptions?endpoint=eq.${encodeURIComponent(endpoint)}`,
+      { method: 'DELETE' }
+    );
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('push unsubscribe failed:', err.response?.data || err.message);
+    res.status(502).json({ error: 'Failed to remove subscription' });
+  }
 });
 
 // Cache stats endpoint (useful for monitoring)

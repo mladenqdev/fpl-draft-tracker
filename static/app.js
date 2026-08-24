@@ -197,6 +197,9 @@ class FPLDraftApp {
     // Setup player modal
     this.setupPlayerModal();
 
+    // Live push notifications bell
+    this.setupNotifyButton();
+
     // Scroll hints (fade + chevron) for horizontally scrollable sub-tabs
     this.setupSubTabScrollHints();
 
@@ -599,6 +602,9 @@ class FPLDraftApp {
       const response = await fetch("/api/config");
       const config = await response.json();
       this.homeLeagueId = String(config.home_league_id ?? config.league_id ?? "");
+      this.vapidPublicKey = config.vapid_public_key || "";
+      this.pushBackendEnabled = !!config.push_enabled;
+      this.updateNotifyButton();
 
       // Whatever league was used last on this device loads again; first-time
       // visitors just get asked for a league id. The home league is never
@@ -3442,11 +3448,14 @@ class FPLDraftApp {
       // Load data if team is selected
       if (this.liveEntryId) {
         this.loadLiveData();
+        this.syncPushTeam();
       }
     } else {
       container.innerHTML =
         '<p class="empty-state">Load a league first to view live updates</p>';
     }
+
+    this.updateNotifyButton();
   }
 
   setupLiveInfoTooltip() {
@@ -3537,6 +3546,7 @@ class FPLDraftApp {
           this.lastLivePoints = {};
           this.loadLiveData();
           this.updateDefaultButton();
+          this.syncPushTeam();
         }
       });
 
@@ -3565,6 +3575,154 @@ class FPLDraftApp {
     btn.classList.toggle("is-default", isDefault);
     btn.title = isDefault ? "Remove as default" : "Set as default team";
     btn.querySelector(".star-icon").textContent = isDefault ? "★" : "☆";
+  }
+
+  // ================== PUSH NOTIFICATIONS ==================
+  // Live-event notifications for the team selected in the dropdown. The bell
+  // subscribes this browser and binds it to the current entry; changing the
+  // dropdown re-binds it, so notifications always follow the visible team.
+
+  isPushSupported() {
+    return (
+      !!this.vapidPublicKey &&
+      !!this.pushBackendEnabled &&
+      "serviceWorker" in navigator &&
+      "PushManager" in window &&
+      "Notification" in window
+    );
+  }
+
+  urlBase64ToUint8Array(base64String) {
+    const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+    const base64 = (base64String + padding)
+      .replace(/-/g, "+")
+      .replace(/_/g, "/");
+    const raw = atob(base64);
+    return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
+  }
+
+  setupNotifyButton() {
+    const btn = document.getElementById("liveNotifyBtn");
+    if (!btn) return;
+    btn.addEventListener("click", () => this.onNotifyButtonClick());
+    this.updateNotifyButton();
+  }
+
+  updateNotifyButton() {
+    const btn = document.getElementById("liveNotifyBtn");
+    if (!btn) return;
+
+    if (!this.isPushSupported()) {
+      btn.hidden = true;
+      return;
+    }
+    btn.hidden = false;
+
+    const perm = Notification.permission;
+    const wantOn = localStorage.getItem("fpl_live_notify") === "on";
+    const icon = btn.querySelector(".notify-icon");
+
+    btn.classList.remove("is-on", "is-denied");
+    if (perm === "denied") {
+      btn.classList.add("is-denied");
+      btn.title = "Notifications blocked - enable them in browser settings";
+      if (icon) icon.textContent = "🔕";
+    } else if (perm === "granted" && wantOn) {
+      btn.classList.add("is-on");
+      btn.title = "Notifications on - tap to mute";
+      if (icon) icon.textContent = "🔔";
+    } else {
+      btn.title = "Enable notifications for this team";
+      if (icon) icon.textContent = "🔕";
+    }
+  }
+
+  async onNotifyButtonClick() {
+    if (!this.isPushSupported()) return;
+    if (Notification.permission === "denied") {
+      this.showError(
+        "Notifications are blocked. Enable them in your browser settings."
+      );
+      return;
+    }
+    if (localStorage.getItem("fpl_live_notify") === "on") {
+      await this.disablePush();
+    } else {
+      await this.enablePush();
+    }
+  }
+
+  async enablePush() {
+    if (!this.liveEntryId) {
+      this.showError("Select a team first to enable notifications.");
+      return;
+    }
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm !== "granted") {
+        this.updateNotifyButton();
+        return;
+      }
+      const reg = await navigator.serviceWorker.ready;
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: this.urlBase64ToUint8Array(this.vapidPublicKey),
+        });
+      }
+      const res = await fetch("/api/push/subscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ subscription: sub, entry_id: this.liveEntryId }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      localStorage.setItem("fpl_live_notify", "on");
+      this.updateNotifyButton();
+    } catch (e) {
+      console.error("enablePush failed:", e);
+      this.showError("Could not enable notifications. Try again.");
+      this.updateNotifyButton();
+    }
+  }
+
+  async disablePush() {
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.getSubscription();
+      if (sub) {
+        await fetch("/api/push/subscribe", {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ endpoint: sub.endpoint }),
+        });
+      }
+    } catch (e) {
+      console.error("disablePush failed:", e);
+    } finally {
+      localStorage.setItem("fpl_live_notify", "off");
+      this.updateNotifyButton();
+    }
+  }
+
+  // Re-bind the existing subscription to the currently selected team so
+  // notifications follow the dropdown. No-op unless notifications are on.
+  async syncPushTeam() {
+    if (localStorage.getItem("fpl_live_notify") !== "on") return;
+    if (!this.isPushSupported() || !this.liveEntryId) return;
+    if (Notification.permission !== "granted") return;
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.getSubscription();
+      if (!sub) return;
+      await fetch("/api/push/subscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ subscription: sub, entry_id: this.liveEntryId }),
+      });
+    } catch (e) {
+      console.error("syncPushTeam failed:", e);
+    }
   }
 
   async loadLiveData() {

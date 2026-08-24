@@ -2,7 +2,7 @@
  * Service Worker for FPL Draft Tracker PWA
  */
 
-const CACHE_NAME = 'fpl-draft-v5';
+const CACHE_NAME = 'fpl-draft-v6';
 const STATIC_ASSETS = [
   '/',
   '/static/styles.css',
@@ -80,6 +80,48 @@ self.addEventListener('fetch', (event) => {
         return response;
       });
     })
+  );
+});
+
+// Push - live-event notifications for the selected team (Supabase edge fn).
+// Payload: { title, body, tag, data:{ url } }
+self.addEventListener('push', (event) => {
+  let data = {};
+  try {
+    data = event.data?.json() ?? {};
+  } catch {
+    // non-JSON / empty payload - fall through to a generic notification
+  }
+
+  event.waitUntil(
+    self.registration.showNotification(data.title || 'FPL Draft Tracker', {
+      body: data.body || '',
+      tag: data.tag || undefined,
+      renotify: !!data.tag,
+      icon: '/static/favicon.png',
+      badge: '/static/favicon.png',
+      data: data.data || {}
+    })
+  );
+});
+
+// Tap - focus an existing window (navigating it to Live) or open a new one.
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const url = event.notification.data?.url || '/#live';
+
+  event.waitUntil(
+    self.clients
+      .matchAll({ type: 'window', includeUncontrolled: true })
+      .then((list) => {
+        for (const client of list) {
+          if ('focus' in client) {
+            if ('navigate' in client) client.navigate(url).catch(() => {});
+            return client.focus();
+          }
+        }
+        return self.clients.openWindow(url);
+      })
   );
 });
 

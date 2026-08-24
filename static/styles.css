@@ -2400,6 +2400,46 @@ body {
   transition: opacity 0.2s;
 }
 
+/* Live notifications bell (enable/mute push for the selected team) */
+.notify-btn {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 50%;
+  cursor: pointer;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  font-size: 13px;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.85;
+  transition: all 0.2s;
+}
+.notify-btn:hover {
+  opacity: 1;
+  border-color: var(--accent-secondary);
+}
+.notify-btn.is-on {
+  background: rgba(0, 255, 135, 0.12);
+  border-color: var(--accent-secondary);
+  opacity: 1;
+}
+.notify-btn.is-denied {
+  opacity: 0.5;
+}
+.notify-btn[hidden] {
+  display: none;
+}
+@media (max-width: 768px) {
+  .notify-btn {
+    width: 30px;
+    height: 30px;
+    font-size: 15px;
+  }
+}
+
 .info-btn:hover {
   opacity: 1;
 }

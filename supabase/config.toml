@@ -1,0 +1,8 @@
+# Local label only; the real project is linked via
+# `supabase link --project-ref kofmrilwqiblsjpcwnum`.
+project_id = "fpl-draft-tracker"
+
+# fpl-live-poll is invoked by pg_cron with a shared secret header
+# (x-push-secret), not a Supabase JWT, so JWT verification must be off.
+[functions.fpl-live-poll]
+verify_jwt = false

@@ -49,3 +49,5 @@ ENV/
 htmlcov/
 
 .claude
+.vercel
+.env*
