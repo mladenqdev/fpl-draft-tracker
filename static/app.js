@@ -203,6 +203,14 @@ class FPLDraftApp {
     // Scroll hints (fade + chevron) for horizontally scrollable sub-tabs
     this.setupSubTabScrollHints();
 
+    // Tap na push notifikaciju dok je app vec otvoren - SW javi porukom da
+    // predjemo na Live (fragment-navigacija ne okida popstate)
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.addEventListener("message", (e) => {
+        if (e.data?.type === "open-live") this.switchTab("live");
+      });
+    }
+
     // Pause live polling while the app is backgrounded (PWA battery/data);
     // refresh immediately on return
     document.addEventListener("visibilitychange", () => {

@@ -2,7 +2,7 @@
  * Service Worker for FPL Draft Tracker PWA
  */
 
-const CACHE_NAME = 'fpl-draft-v7';
+const CACHE_NAME = 'fpl-draft-v8';
 const STATIC_ASSETS = [
   '/',
   '/static/styles.css',
@@ -107,7 +107,9 @@ self.addEventListener('push', (event) => {
   );
 });
 
-// Tap - focus an existing window (navigating it to Live) or open a new one.
+// Tap - focus an existing window and tell the page to switch to Live
+// (postMessage, jer fragment-navigacija ne bi okinula popstate koji app
+// slusa), ili otvori nov prozor na #live.
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const url = event.notification.data?.url || '/#live';
@@ -118,7 +120,7 @@ self.addEventListener('notificationclick', (event) => {
       .then((list) => {
         for (const client of list) {
           if ('focus' in client) {
-            if ('navigate' in client) client.navigate(url).catch(() => {});
+            client.postMessage({ type: 'open-live' });
             return client.focus();
           }
         }
