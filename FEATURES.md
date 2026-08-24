@@ -338,3 +338,77 @@ what changed is the client's relationship to the configured league.
   names), home pinned first when present. One tap switches; every
   non-active chip has an × to forget the league; cash/legacy appear and
   disappear with the league.
+
+---
+
+# August 2026 — Live push notifications (Supabase)
+
+Real background push while the app is closed: match events for the team
+selected in the Live dropdown. Vercel is stateless, so the scheduler, the
+state and the sending all live on a **dedicated Supabase project**
+(`fpl-draft-tracker`, ref `kofmrilwqiblsjpcwnum`) — note: on the
+**mladjosq@gmail.com** account, NOT the mladenqdev account the CLI is
+usually logged into (`supabase login` as mladjosq before any deploy).
+
+## Pipeline
+
+```
+pg_cron (every 60s) → edge fn fpl-live-poll
+  → GET {APP}/api/league/{league}/live/{entry}   (our processed payload)
+  → diff vs live_snapshot (Postgres)             (stateless fn needs memory)
+  → detectLiveEvents() → web-push to every subscription of that entry
+```
+
+- `supabase/migrations/0001_fpl_push.sql` — `push_subscriptions` (one row
+  per device, upserted by endpoint), `live_snapshot` (per league+entry+gw),
+  `app_config` (`push_fn_url`/`push_fn_secret` read by the cron function).
+  RLS on with **no policies** — service-role only.
+- `supabase/functions/fpl-live-poll/index.ts` — Deno, `npm:web-push`
+  (pattern copied from trojstvo). Skips when no fixtures / idle between
+  games; one **seed** pass (store, don't notify) per entry+gw; one final
+  pass when `all_finished` (clean sheets, then `finalized=true`). Sends
+  with `urgency: high`, TTL 900; dead subscriptions (404/410) are deleted.
+- Express: `POST/DELETE /api/push/subscribe` (axios → Supabase REST with
+  the service key; browser never talks to Supabase), VAPID public key via
+  `/api/config`. Env on Vercel: `SUPABASE_URL`,
+  `SUPABASE_SERVICE_ROLE_KEY`. Edge secrets: VAPID pair, `PUSH_FN_SECRET`,
+  `APP_BASE_URL`. VAPID private key lives in `~/fpl-vapid-private.txt`.
+
+## Event catalog
+
+Fires only on counter **increases** (stat corrections are swallowed):
+goal, assist, penalty save/miss, own goal, cards, save-points milestone
+(every 3 saves), defensive-contribution threshold (DEF ≥10, MID/FWD ≥12),
+clean sheet (end of match only, GK/DEF). Team-level events are grouped
+into ONE notification per club: **clean sheet gone** (first goal conceded
+while a GK/DEF is playing) and every further −1 (2nd, 4th goal). Bonus is
+deliberately not notified (provisional BPS flickers). Stable `tag` per
+event + `renotify` dedupes resends.
+
+## Client
+
+- Bell in the Live header: off / on (green) / permission-denied states,
+  `fpl_live_notify` in localStorage. Subscription **follows the dropdown**
+  — switching teams re-binds this device's row (each device independent).
+- SW is registered at **root scope** (`/sw.js`, an Express route — a SW
+  under `/static/` can never control the page, which silently breaks
+  updates and `.ready`). Old `/static/` registrations are unregistered on
+  load; `ensurePushSubscription()` silently re-subscribes when the
+  registration changed (scope migration, PWA reinstall) — permission
+  already granted, so no prompt.
+- Notification tap: SW posts `open-live` to an open window (fragment
+  navigation would not fire `popstate`), or opens `/#live`.
+- Android status-bar icon = `static/icons/badge.png`, a **solid white
+  silhouette with alpha** (Android renders alpha only; color icons become
+  a white square). Verify any badge change with the 24px-downscale
+  preview before shipping. Full-color icon shows in the shade; iOS uses
+  the app icon.
+
+## Ops notes
+
+- FPL API lags the real match by 2–5 min; cron adds up to 1 more.
+- The minute-cron also keeps the free Supabase project from pausing.
+- iOS requires the PWA installed on the Home Screen (16.4+).
+- Test manually: plant a doctored `live_snapshot` row (e.g. goals−1), then
+  `curl -X POST {SUPABASE}/functions/v1/fpl-live-poll -H "x-push-secret: …"`
+  — next cron pass self-heals the snapshot.
