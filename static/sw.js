@@ -98,8 +98,10 @@ self.addEventListener('push', (event) => {
       body: data.body || '',
       tag: data.tag || undefined,
       renotify: !!data.tag,
-      icon: '/static/favicon.png',
-      badge: '/static/favicon.png',
+      // icon = velika slika u notifikaciji (kolor); badge = status-bar
+      // silueta - Android trazi monohrom sa alpha kanalom, inace beli kvadrat
+      icon: '/static/icons/icon-192.png',
+      badge: '/static/icons/badge.png',
       data: data.data || {}
     })
   );

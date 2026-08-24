@@ -179,6 +179,7 @@ Deno.serve(async (req) => {
       const events = detectLiveEvents(snap.players || {}, payload)
       await upsertSnapshot(league, entry, gw, newPlayers, finalPass || snap.finalized === true)
 
+      const sends: any[] = []
       if (events.length) {
         const subs = await (await rest(
           `push_subscriptions?select=id,subscription&league_id=eq.${league}&entry_id=eq.${entry}`
@@ -187,9 +188,11 @@ Deno.serve(async (req) => {
           const body = JSON.stringify({ title: ev.title, body: ev.body, tag: ev.tag, data: { url: '/#live' } })
           for (const sub of subs) {
             try {
-              await webpush.sendNotification(sub.subscription, body)
+              const r = await webpush.sendNotification(sub.subscription, body, { urgency: 'high', TTL: 900 })
+              sends.push({ status: r?.statusCode ?? 'ok' })
             } catch (err: any) {
               const code = err?.statusCode
+              sends.push({ err: code ?? String(err?.message || err).slice(0, 100), detail: String(err?.body || '').slice(0, 140) })
               // 404/410 = pretplata vise ne vazi -> pocisti je
               if (code === 404 || code === 410)
                 await rest(`push_subscriptions?id=eq.${sub.id}`, { method: 'DELETE' })
@@ -197,7 +200,7 @@ Deno.serve(async (req) => {
           }
         }
       }
-      summary.push({ entry, events: events.length })
+      summary.push({ entry, events: events.length, sends })
     } catch (err) {
       summary.push({ entry, error: String(err).slice(0, 120) })
     }
