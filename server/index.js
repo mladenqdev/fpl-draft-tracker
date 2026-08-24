@@ -138,6 +138,14 @@ app.get('/', (req, res) => {
   res.sendFile(path.join(rootDir, 'templates', 'index.html'));
 });
 
+// Service worker at root scope - registered from /sw.js so it can control
+// the page (a SW served under /static/ can only claim /static/ and never
+// gets controllerchange-driven updates). no-cache so updates land promptly.
+app.get('/sw.js', (req, res) => {
+  res.set('Cache-Control', 'no-cache');
+  res.sendFile(path.join(rootDir, 'static', 'sw.js'));
+});
+
 // API Routes
 
 app.get('/api/config', (req, res) => {

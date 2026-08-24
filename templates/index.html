@@ -417,9 +417,22 @@
       // Register Service Worker for PWA
       if ("serviceWorker" in navigator) {
         window.addEventListener("load", () => {
+          // Ocisti stare registracije sa /static/ scope-a (nisu kontrolisale
+          // stranicu pa se nisu pouzdano azurirale); pretplata se obnavlja u
+          // app.js (ensurePushSubscription)
+          navigator.serviceWorker.getRegistrations().then((regs) => {
+            for (const r of regs) {
+              if (new URL(r.scope).pathname.startsWith("/static")) {
+                r.unregister();
+              }
+            }
+          });
           navigator.serviceWorker
-            .register("/static/sw.js")
-            .then((reg) => console.log("Service Worker registered"))
+            .register("/sw.js")
+            .then((reg) => {
+              console.log("Service Worker registered");
+              reg.update();
+            })
             .catch((err) =>
               console.log("Service Worker registration failed:", err)
             );

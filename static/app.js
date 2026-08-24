@@ -613,6 +613,7 @@ class FPLDraftApp {
       this.vapidPublicKey = config.vapid_public_key || "";
       this.pushBackendEnabled = !!config.push_enabled;
       this.updateNotifyButton();
+      this.ensurePushSubscription();
 
       // Whatever league was used last on this device loads again; first-time
       // visitors just get asked for a league id. The home league is never
@@ -3609,13 +3610,48 @@ class FPLDraftApp {
     return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
   }
 
-  // The SW is registered under /static/ scope, so it does NOT control the root
-  // page and navigator.serviceWorker.ready would never resolve here. Grab the
-  // active registration directly - push works regardless of the SW's scope.
+  // Prefer the root-scope registration (during the /static/ -> / migration
+  // both can exist for a moment); fall back to whatever is active.
   async swRegistration() {
     if (!("serviceWorker" in navigator)) return null;
     const regs = await navigator.serviceWorker.getRegistrations();
-    return regs.find((r) => r.active) || regs[0] || null;
+    return (
+      regs.find((r) => new URL(r.scope).pathname === "/") ||
+      regs.find((r) => r.active) ||
+      regs[0] ||
+      null
+    );
+  }
+
+  // Push pretplata zivi na SW registraciji - kad se registracija promeni
+  // (migracija scope-a, reinstalacija PWA), stara pretplata nestane iako je
+  // zvonce "on". Tiho je obnovi (dozvola vec postoji, nema prompta).
+  async ensurePushSubscription() {
+    if (localStorage.getItem("fpl_live_notify") !== "on") return;
+    if (!this.isPushSupported() || Notification.permission !== "granted")
+      return;
+    try {
+      const reg = await this.swRegistration();
+      if (!reg) return;
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: this.urlBase64ToUint8Array(this.vapidPublicKey),
+        });
+      }
+      const entry =
+        this.liveEntryId ||
+        parseInt(localStorage.getItem("fpl_default_team"), 10);
+      if (!entry) return;
+      await fetch("/api/push/subscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ subscription: sub, entry_id: entry }),
+      });
+    } catch (e) {
+      console.error("ensurePushSubscription failed:", e);
+    }
   }
 
   setupNotifyButton() {
