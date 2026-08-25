@@ -4488,6 +4488,13 @@ body.guest-league .sub-tab[data-subtab="legacy"] {
   border-color: var(--accent-primary);
 }
 
+/* iOS zumira na fokus svaki input ispod 16px i ne vrati zum */
+@media (max-width: 768px) {
+  .chooser-custom input {
+    font-size: 16px;
+  }
+}
+
 /* While the first-visit chooser is up, the rest of the app stays hidden */
 body.choosing-league .tabs,
 body.choosing-league .content,
