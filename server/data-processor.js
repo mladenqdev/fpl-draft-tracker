@@ -1361,14 +1361,26 @@ export class LeagueDataProcessor {
     startingXi.sort((a, b) => a.slot - b.slot);
     bench.sort((a, b) => a.slot - b.slot);
 
-    // Live autosub projection - only while the GW is in progress. Once every
-    // fixture finishes, FPL processes the real autosubs and the API picks
-    // become post-sub and authoritative, so no projection is needed.
+    // Live autosub projection - while the GW is in progress, plus the window
+    // between the last final whistle and FPL's official processing (bonus +
+    // autosubs, can take hours): all minutes are known then, so the projection
+    // is exact. Once current_event_finished flips, the API picks are post-sub
+    // and authoritative, so the projection turns off.
+    let gwProcessed = true; // fail-safe: bez flaga = staro ponasanje
+    if (liveStatus.all_finished) {
+      try {
+        const gameStatus = await this.client.getGameStatus();
+        gwProcessed = gameStatus.current_event_finished === true;
+      } catch (e) {
+        console.error("Error fetching game status:", e.message);
+      }
+    }
+
     let projectedSubs = [];
     if (
       lineupAvailable &&
       liveStatus.has_fixtures_scheduled &&
-      !liveStatus.all_finished
+      (!liveStatus.all_finished || !gwProcessed)
     ) {
       projectedSubs = this._projectAutosubs(startingXi, bench);
       for (const sub of projectedSubs) {

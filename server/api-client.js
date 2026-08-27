@@ -117,6 +117,19 @@ export class FPLDraftClient {
     return gameData.current_event ?? 0;
   }
 
+  // Same /game payload as getGame(), but under a 30s key: current_event_finished
+  // flips when FPL finalizes the GW (bonus + autosubs), and the 24h schedule
+  // cache would hold the stale value for a day.
+  async getGameStatus() {
+    return cache.wrap(
+      "game:status",
+      async () => {
+        return this._get(`${this.baseUrl}/game`);
+      },
+      CACHE_TTL.LIVE_DATA
+    );
+  }
+
   async getDeadlines() {
     const bootstrap = await this.getBootstrapStatic();
     const currentGw = await this.getCurrentGameweek();
