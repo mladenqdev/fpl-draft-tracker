@@ -88,6 +88,17 @@ export class LeagueDataProcessor {
     const gwDates = await this.client.getGameweekDates();
     const currentGw = await this.client.getCurrentGameweek();
 
+    // The current GW counts as played only once FPL finalizes it (bonus +
+    // autosubs). current_event flips at the deadline, so without this check
+    // the live GW would complete its month early and settle cash mid-play.
+    let currentGwFinished = false;
+    try {
+      const gameStatus = await this.client.getGameStatus();
+      currentGwFinished = gameStatus.current_event_finished === true;
+    } catch (e) {
+      console.error("Error fetching game status:", e.message);
+    }
+
     // Calculate total GWs per month and played GWs per month
     const monthGwTotals = {};
     const monthGwPlayed = {};
@@ -97,7 +108,7 @@ export class LeagueDataProcessor {
       const monthKey = `${info.year}-${String(info.monthNum).padStart(2, "0")}`;
 
       monthGwTotals[monthKey] = (monthGwTotals[monthKey] ?? 0) + 1;
-      if (gwId <= currentGw) {
+      if (gwId < currentGw || (gwId === currentGw && currentGwFinished)) {
         monthGwPlayed[monthKey] = (monthGwPlayed[monthKey] ?? 0) + 1;
       }
     }

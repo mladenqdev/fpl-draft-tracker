@@ -1877,19 +1877,32 @@ class FPLDraftApp {
     // Per-entry gameweek points, collected from the monthly breakdown
     const gwPoints = {};
     const meta = {};
-    let lastPlayedGw = 0;
     for (const month of this.monthlyData ?? []) {
       for (const e of month.entries) {
         meta[e.entry_id] = e;
         for (const g of e.gameweeks ?? []) {
           (gwPoints[e.entry_id] ??= {})[g.gw] = g.points;
-          if (g.gw > lastPlayedGw) lastPlayedGw = g.gw;
         }
       }
     }
 
+    // Last GW that FPL has finalized. The in-progress GW already appears in
+    // `gameweeks` (live points), but played_gws only counts finalized GWs,
+    // so the first played_gws of each month's GW list are the settled ones.
+    let lastFinalizedGw = 0;
+    for (const month of this.monthlyData ?? []) {
+      const monthGws = [
+        ...new Set(
+          month.entries.flatMap((e) => (e.gameweeks ?? []).map((g) => g.gw))
+        ),
+      ].sort((a, b) => a - b);
+      for (const gw of monthGws.slice(0, month.played_gws ?? 0)) {
+        if (gw > lastFinalizedGw) lastFinalizedGw = gw;
+      }
+    }
+
     const settleBig = (throughGw) => {
-      if (lastPlayedGw < throughGw) return; // period not finished yet
+      if (lastFinalizedGw < throughGw) return; // period not finished yet
       Object.keys(meta)
         .map((id) => {
           let points = 0;
