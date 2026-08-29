@@ -21,6 +21,7 @@ const CACHE_TTL = {
   // Live/dynamic data
   LIVE_DATA: 30,          // 30 seconds - live scores during games (FPL updates every 30s)
   FIXTURE_STATS: 30,      // 30 seconds - individual fixture stats
+  STALE_FALLBACK: 3600,   // 1 hour - last-good copy served when an upstream fetch fails
   
   // Player data
   PLAYER_DATA: 10800,     // 3 hours - player data with stats (updated weekly)
@@ -134,9 +135,11 @@ class CacheManager {
    * @param {string} key - Cache key
    * @param {Function} fn - Async function to execute if cache miss
    * @param {number} ttl - Time to live in seconds
+   * @param {object} [opts] - staleTtl: keep a last-good copy this many seconds
+   *                          and serve it when fn() throws (main key expired)
    * @returns {Promise<any>} Cached or fresh data
    */
-  async wrap(key, fn, ttl) {
+  async wrap(key, fn, ttl, opts = {}) {
     // Check cache first
     const cached = this.get(key);
     if (cached !== undefined) {
@@ -144,9 +147,23 @@ class CacheManager {
     }
 
     // Cache miss - execute function
-    const result = await fn();
-    this.set(key, result, ttl);
-    return result;
+    try {
+      const result = await fn();
+      this.set(key, result, ttl);
+      if (opts.staleTtl) {
+        this.cache.set(`stale:${key}`, result, opts.staleTtl);
+      }
+      return result;
+    } catch (e) {
+      if (opts.staleTtl) {
+        const stale = this.cache.get(`stale:${key}`);
+        if (stale !== undefined) {
+          console.error(`Upstream failed for ${key}, serving stale copy:`, e.message);
+          return stale;
+        }
+      }
+      throw e;
+    }
   }
 }
 

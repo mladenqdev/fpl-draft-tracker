@@ -20,10 +20,22 @@ export class FPLDraftClient {
     });
   }
 
+  // One retry on failure: the FPL APIs throw occasional transient errors
+  // (429 bursts, network blips), and during a live match a single failed
+  // fetch would blank fixture/points data for a whole 30s cache cycle.
+  async _get(url) {
+    try {
+      return await this._fetchJson(url);
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return this._fetchJson(url);
+    }
+  }
+
   // GET that refuses non-JSON payloads: during the yearly reset (and
   // maintenance windows) the FPL APIs return an HTML "Game Updating" page
   // with HTTP 200 - that must never be cached or treated as data.
-  async _get(url) {
+  async _fetchJson(url) {
     const response = await this.client.get(url);
     if (typeof response.data !== "object" || response.data === null) {
       throw new Error("FPL is updating - live data is unavailable right now");
@@ -87,7 +99,8 @@ export class FPLDraftClient {
       async () => {
         return this._get(`${this.baseUrl}/entry/${entryId}/event/${eventId}`);
       },
-      CACHE_TTL.ENTRY_EVENT
+      CACHE_TTL.ENTRY_EVENT,
+      { staleTtl: CACHE_TTL.STALE_FALLBACK }
     );
   }
 
@@ -210,7 +223,8 @@ export class FPLDraftClient {
       async () => {
         return this._get(`${this.baseUrl}/event/${eventId}/live`);
       },
-      CACHE_TTL.LIVE_DATA
+      CACHE_TTL.LIVE_DATA,
+      { staleTtl: CACHE_TTL.STALE_FALLBACK }
     );
   }
 
@@ -221,7 +235,8 @@ export class FPLDraftClient {
       async () => {
         return this._get(`${this.fplUrl}/fixtures/`);
       },
-      CACHE_TTL.LIVE_DATA
+      CACHE_TTL.LIVE_DATA,
+      { staleTtl: CACHE_TTL.STALE_FALLBACK }
     );
   }
 
