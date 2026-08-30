@@ -228,6 +228,19 @@ export class FPLDraftClient {
     );
   }
 
+  async getFplEventLive(eventId) {
+    // Main FPL API's live feed. The draft one sometimes freezes mid-fixture,
+    // this one is used to patch over it (see _mergeFresherLiveStats).
+    return cache.wrap(
+      `fpl:event:${eventId}:live`,
+      async () => {
+        return this._get(`${this.fplUrl}/event/${eventId}/live/`);
+      },
+      CACHE_TTL.LIVE_DATA,
+      { staleTtl: CACHE_TTL.STALE_FALLBACK }
+    );
+  }
+
   async getFixtures() {
     // Fixtures endpoint is only on the main FPL API
     return cache.wrap(

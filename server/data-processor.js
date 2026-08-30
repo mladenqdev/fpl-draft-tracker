@@ -1167,6 +1167,20 @@ export class LeagueDataProcessor {
       console.error("Error fetching live data:", e.message);
     }
 
+    // The draft live feed sometimes freezes mid-fixture (players stuck on
+    // whatever minutes they had when it stalled) while the main FPL feed
+    // keeps updating. Scoring is identical in both games, so whenever the
+    // main feed has more minutes for a player, its stats are the truth.
+    try {
+      livePoints = await this._mergeFresherLiveStats(
+        livePoints,
+        currentGw,
+        playersMap
+      );
+    } catch (e) {
+      console.error("Error reconciling live stats:", e.message);
+    }
+
     // Get fixtures for current GW to determine if games have started.
     // A team can have MULTIPLE fixtures in a double gameweek, so this is
     // an array per team.
@@ -1523,6 +1537,50 @@ export class LeagueDataProcessor {
       }
     }
     return `${counts.DEF}-${counts.MID}-${counts.FWD}`;
+  }
+
+  // Bridged by web_name|team, since draft and main FPL element ids are
+  // different id spaces (team ids are shared). The draft feed stays
+  // authoritative as soon as its minutes catch up.
+  async _mergeFresherLiveStats(livePoints, currentGw, playersMap) {
+    const fplLive = await this.client.getFplEventLive(currentGw);
+    const elements = fplLive.elements ?? [];
+    const fplPlayers = await this.client.getFplPlayersMap();
+
+    // A key shared by two players in either bootstrap is ambiguous - a
+    // patched player could inherit a same-named teammate's stats - so
+    // those players stay on draft data.
+    const keyOf = (p) => `${p.web_name}|${p.team}`;
+    const countKeys = (players) => {
+      const counts = {};
+      for (const p of players) counts[keyOf(p)] = (counts[keyOf(p)] ?? 0) + 1;
+      return counts;
+    };
+    const mainCounts = countKeys(Object.values(fplPlayers));
+    const draftCounts = countKeys(Object.values(playersMap));
+
+    const mainStatsByKey = {};
+    const list = Array.isArray(elements)
+      ? elements
+      : Object.entries(elements).map(([id, v]) => ({ id: parseInt(id), ...v }));
+    for (const el of list) {
+      const info = fplPlayers[el.id];
+      if (!info) continue;
+      const key = keyOf(info);
+      if (mainCounts[key] !== 1 || draftCounts[key] !== 1) continue;
+      mainStatsByKey[key] = el.stats ?? {};
+    }
+
+    const merged = { ...livePoints };
+    for (const info of Object.values(playersMap)) {
+      const main = mainStatsByKey[keyOf(info)];
+      if (!main) continue;
+      const draftMinutes = merged[info.id]?.minutes ?? 0;
+      if ((main.minutes ?? 0) > draftMinutes) {
+        merged[info.id] = main;
+      }
+    }
+    return merged;
   }
 
   _calculateProvisionalBonus(livePoints, playersMap, fixturesByTeam) {
