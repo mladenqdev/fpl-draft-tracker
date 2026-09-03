@@ -18,6 +18,10 @@ const rootDir = path.join(__dirname, '..');
 const app = express();
 
 // ============== RATE LIMITING ==============
+// Rate limits only matter on the public deployment - locally they just
+// get in the way of testing (a few Load clicks burn the whole window)
+const isLocalDev = process.env.VERCEL !== '1';
+
 // General API rate limiter - 100 requests per 15 minutes per IP.
 // The live endpoint is exempt (it polls every 30s) and has its own limiter.
 const apiLimiter = rateLimit({
@@ -26,7 +30,7 @@ const apiLimiter = rateLimit({
   message: { error: 'Too many requests, please try again later.' },
   standardHeaders: true,
   legacyHeaders: false,
-  skip: (req) => req.originalUrl.includes('/live/'),
+  skip: (req) => isLocalDev || req.originalUrl.includes('/live/'),
 });
 
 // Generous limiter for the polled live endpoint (30s polling = 30/15min per viewer)
@@ -36,6 +40,7 @@ const liveLimiter = rateLimit({
   message: { error: 'Too many requests, please try again later.' },
   standardHeaders: true,
   legacyHeaders: false,
+  skip: () => isLocalDev,
 });
 
 // Stricter limiter for heavy endpoints (bench, predictions, monthly)
@@ -45,6 +50,7 @@ const heavyEndpointLimiter = rateLimit({
   message: { error: 'Too many requests to this endpoint, please try again later.' },
   standardHeaders: true,
   legacyHeaders: false,
+  skip: () => isLocalDev,
 });
 
 // Apply general rate limiting to all API routes
