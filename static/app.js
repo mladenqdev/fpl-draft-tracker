@@ -32,6 +32,14 @@ const BIG_CASH_BY_RANK = { 1: 20000, 2: -8000, 3: -12000 };
 const MID_SEASON_GW = 19;
 const LAST_GW = 38;
 
+// Race chart geometry in viewBox coordinates. Shared by the chart itself and
+// the hover crosshair so the two can never drift apart.
+const RACE_GEOM = {
+  W: 800,
+  H: 400,
+  M: { top: 16, right: 118, bottom: 34, left: 52 },
+};
+
 class FPLDraftApp {
   constructor() {
     this.leagueId = null;
@@ -67,6 +75,7 @@ class FPLDraftApp {
     // Temporary filter state (for modal)
     this.tempPlayerSortBy = "ep_next";
     this.tempPlayerPositionFilters = ["GK", "DEF", "MID", "FWD"];
+    this.playerSearchTimer = null;
 
     // Games tab state
     this.gamesData = null;
@@ -138,9 +147,14 @@ class FPLDraftApp {
       });
     });
 
-    // Player search
+    // Player search - debounced, every keystroke re-filters and re-sorts
+    // the whole player list
     this.playerSearch.addEventListener("input", (e) => {
-      this.handlePlayerSearch(e.target.value);
+      const value = e.target.value;
+      clearTimeout(this.playerSearchTimer);
+      this.playerSearchTimer = setTimeout(() => {
+        this.handlePlayerSearch(value);
+      }, 200);
     });
 
     // Player data filter tabs (use event delegation since tabs might not exist initially)
@@ -900,52 +914,70 @@ class FPLDraftApp {
     }
   }
 
-  async loadBenchData() {
-    if (this.benchDataLoaded || !this.leagueId) return;
-
-    this.benchStatsContainer.innerHTML = `
+  // Shared shape of the tab loaders: spinner into the container, one GET,
+  // hand the payload to onData, and on any failure an error state in the
+  // same container. `httpError` overrides the message thrown for a non-ok
+  // response (defaults to errorLabel). The caller keeps its own
+  // already-loaded guard, so this always fetches.
+  async _fetchTabData({
+    container,
+    loadingText,
+    url,
+    errorLabel,
+    httpError,
+    onData,
+  }) {
+    container.innerHTML = `
       <div class="loading-stats">
         <div class="spinner-small"></div>
-        <p>Loading bench statistics... This may take a moment.</p>
+        <p>${loadingText}</p>
       </div>
     `;
 
     try {
-      const response = await fetch(`/api/league/${this.leagueId}/bench`);
-      if (!response.ok) throw new Error("Failed to load bench statistics");
+      const response = await fetch(url);
+      if (!response.ok) {
+        throw new Error(httpError ? httpError(response) : errorLabel);
+      }
 
-      this.benchData = await response.json();
-      this.benchDataLoaded = true;
-      this.renderBenchStats();
+      onData(await response.json());
     } catch (error) {
-      this.benchStatsContainer.innerHTML = `
-        <p class="empty-state error-state">Failed to load bench statistics: ${error.message}</p>
+      container.innerHTML = `
+        <p class="empty-state error-state">${errorLabel}: ${error.message}</p>
       `;
     }
+  }
+
+  async loadBenchData() {
+    if (this.benchDataLoaded || !this.leagueId) return;
+
+    await this._fetchTabData({
+      container: this.benchStatsContainer,
+      loadingText: "Loading bench statistics... This may take a moment.",
+      url: `/api/league/${this.leagueId}/bench`,
+      errorLabel: "Failed to load bench statistics",
+      onData: (data) => {
+        this.benchData = data;
+        this.benchDataLoaded = true;
+        this.renderBenchStats();
+      },
+    });
   }
 
   async loadDraftData() {
     if (this.draftDataLoaded || !this.leagueId) return;
 
-    this.draftContainer.innerHTML = `
-      <div class="loading-stats">
-        <div class="spinner-small"></div>
-        <p>Loading draft recap...</p>
-      </div>
-    `;
-
-    try {
-      const response = await fetch(`/api/league/${this.leagueId}/draft`);
-      if (!response.ok) throw new Error("Failed to load draft recap");
-
-      this.draftData = await response.json();
-      this.draftDataLoaded = true;
-      this.renderDraftRecap();
-    } catch (error) {
-      this.draftContainer.innerHTML = `
-        <p class="empty-state error-state">Failed to load draft recap: ${error.message}</p>
-      `;
-    }
+    await this._fetchTabData({
+      container: this.draftContainer,
+      loadingText: "Loading draft recap...",
+      url: `/api/league/${this.leagueId}/draft`,
+      errorLabel: "Failed to load draft recap",
+      onData: (data) => {
+        this.draftData = data;
+        this.draftDataLoaded = true;
+        this.renderDraftRecap();
+      },
+    });
   }
 
   renderDraftRecap() {
@@ -1127,25 +1159,17 @@ class FPLDraftApp {
   async loadRaceData() {
     if (this.raceDataLoaded || !this.leagueId) return;
 
-    this.raceContainer.innerHTML = `
-      <div class="loading-stats">
-        <div class="spinner-small"></div>
-        <p>Loading season race...</p>
-      </div>
-    `;
-
-    try {
-      const response = await fetch(`/api/league/${this.leagueId}/story`);
-      if (!response.ok) throw new Error("Failed to load season race");
-
-      this.raceData = await response.json();
-      this.raceDataLoaded = true;
-      this.renderRace();
-    } catch (error) {
-      this.raceContainer.innerHTML = `
-        <p class="empty-state error-state">Failed to load season race: ${error.message}</p>
-      `;
-    }
+    await this._fetchTabData({
+      container: this.raceContainer,
+      loadingText: "Loading season race...",
+      url: `/api/league/${this.leagueId}/story`,
+      errorLabel: "Failed to load season race",
+      onData: (data) => {
+        this.raceData = data;
+        this.raceDataLoaded = true;
+        this.renderRace();
+      },
+    });
   }
 
   // Fixed per-entry palette (validated for CVD + dark surface contrast)
@@ -1247,10 +1271,7 @@ class FPLDraftApp {
   renderRaceChart(raceData, mode) {
     const { gws, series } = raceData;
 
-    // Chart geometry (viewBox coordinates)
-    const W = 800;
-    const H = 400;
-    const M = { top: 16, right: 118, bottom: 34, left: 52 };
+    const { W, H, M } = RACE_GEOM;
     const plotW = W - M.left - M.right;
     const plotH = H - M.top - M.bottom;
 
@@ -1482,6 +1503,10 @@ class FPLDraftApp {
       Math.max(...series.map((s) => s.cumulative[i]))
     );
 
+    const { W, H, M } = RACE_GEOM;
+    const plotW = W - M.left - M.right;
+    const plotH = H - M.top - M.bottom;
+
     const showGw = (i, colRect) => {
       const rows = series
         .map((s) => ({
@@ -1525,8 +1550,7 @@ class FPLDraftApp {
       tooltip.style.top = "24px";
 
       // Crosshair + dots in SVG coordinates
-      const svgX =
-        52 + (i / (gws.length - 1 || 1)) * (800 - 52 - 118);
+      const svgX = M.left + (i / (gws.length - 1 || 1)) * plotW;
       crosshair.setAttribute("x1", svgX);
       crosshair.setAttribute("x2", svgX);
       crosshair.classList.remove("hidden");
@@ -1540,7 +1564,7 @@ class FPLDraftApp {
         const v =
           mode === "total" ? s.cumulative[i] : s.cumulative[i] - leaderAt[i];
         const yPos =
-          16 + (1 - (v - minMax.min) / (minMax.max - minMax.min)) * (400 - 16 - 34);
+          M.top + (1 - (v - minMax.min) / (minMax.max - minMax.min)) * plotH;
         dot.setAttribute("cx", svgX);
         dot.setAttribute("cy", yPos);
         dot.classList.remove("hidden");
@@ -1597,27 +1621,17 @@ class FPLDraftApp {
   async loadTransfersData() {
     if (this.transfersDataLoaded || !this.leagueId) return;
 
-    this.transfersContainer.innerHTML = `
-      <div class="loading-stats">
-        <div class="spinner-small"></div>
-        <p>Loading transfer history... This may take a moment.</p>
-      </div>
-    `;
-
-    try {
-      const response = await fetch(
-        `/api/league/${this.leagueId}/transactions`
-      );
-      if (!response.ok) throw new Error("Failed to load transfer history");
-
-      this.transfersData = await response.json();
-      this.transfersDataLoaded = true;
-      this.renderTransfers();
-    } catch (error) {
-      this.transfersContainer.innerHTML = `
-        <p class="empty-state error-state">Failed to load transfer history: ${error.message}</p>
-      `;
-    }
+    await this._fetchTabData({
+      container: this.transfersContainer,
+      loadingText: "Loading transfer history... This may take a moment.",
+      url: `/api/league/${this.leagueId}/transactions`,
+      errorLabel: "Failed to load transfer history",
+      onData: (data) => {
+        this.transfersData = data;
+        this.transfersDataLoaded = true;
+        this.renderTransfers();
+      },
+    });
   }
 
   // Builds the transfers summary (highlight cards + per-manager table) for
@@ -2766,32 +2780,22 @@ class FPLDraftApp {
       return;
     }
 
-    this.playerDataResults.innerHTML = `
-      <div class="loading-stats">
-        <div class="spinner-small"></div>
-        <p>Loading player data...</p>
-      </div>
-    `;
-
-    try {
-      const url = `/api/players/data${
+    await this._fetchTabData({
+      container: this.playerDataResults,
+      loadingText: "Loading player data...",
+      url: `/api/players/data${
         this.leagueId ? `?league_id=${this.leagueId}` : ""
-      }`;
-
-      const response = await fetch(url);
-      if (!response.ok) throw new Error("API returned " + response.status);
-
-      const data = await response.json();
-      this.playerData = data;
-      this.playerDataCache.all = data; // Cache the full dataset
-      this.playerDataNextGw.textContent = data.next_gw;
-      this.renderPlayerData();
-      this.updatePlayerDataTitle();
-    } catch (error) {
-      this.playerDataResults.innerHTML = `
-        <p class="empty-state error-state">Failed to load player data: ${error.message}</p>
-      `;
-    }
+      }`,
+      errorLabel: "Failed to load player data",
+      httpError: (response) => "API returned " + response.status,
+      onData: (data) => {
+        this.playerData = data;
+        this.playerDataCache.all = data; // Cache the full dataset
+        this.playerDataNextGw.textContent = data.next_gw;
+        this.renderPlayerData();
+        this.updatePlayerDataTitle();
+      },
+    });
   }
 
   switchPlayerDataFilter(filter) {
@@ -2905,25 +2909,17 @@ class FPLDraftApp {
   async loadTeamPredictionsData() {
     if (this.predictionsDataLoaded || !this.leagueId) return;
 
-    this.predictionsContainer.innerHTML = `
-      <div class="loading-stats">
-        <div class="spinner-small"></div>
-        <p>Loading team predictions...</p>
-      </div>
-    `;
-
-    try {
-      const response = await fetch(`/api/league/${this.leagueId}/predictions`);
-      if (!response.ok) throw new Error("Failed to load predictions");
-
-      this.predictionsData = await response.json();
-      this.predictionsDataLoaded = true;
-      this.renderPredictions();
-    } catch (error) {
-      this.predictionsContainer.innerHTML = `
-        <p class="empty-state error-state">Failed to load predictions: ${error.message}</p>
-      `;
-    }
+    await this._fetchTabData({
+      container: this.predictionsContainer,
+      loadingText: "Loading team predictions...",
+      url: `/api/league/${this.leagueId}/predictions`,
+      errorLabel: "Failed to load predictions",
+      onData: (data) => {
+        this.predictionsData = data;
+        this.predictionsDataLoaded = true;
+        this.renderPredictions();
+      },
+    });
   }
 
   renderPlayerData() {
@@ -3267,25 +3263,17 @@ class FPLDraftApp {
   async loadInFormData() {
     if (this.inFormDataLoaded) return;
 
-    this.inFormContainer.innerHTML = `
-      <div class="loading-stats">
-        <div class="spinner-small"></div>
-        <p>Loading in-form players...</p>
-      </div>
-    `;
-
-    try {
-      const response = await fetch("/api/players/in-form?gws=5&top=10");
-      if (!response.ok) throw new Error("Failed to load in-form players");
-
-      this.inFormData = await response.json();
-      this.inFormDataLoaded = true;
-      this.renderInFormPlayers();
-    } catch (error) {
-      this.inFormContainer.innerHTML = `
-        <p class="empty-state error-state">Failed to load in-form players: ${error.message}</p>
-      `;
-    }
+    await this._fetchTabData({
+      container: this.inFormContainer,
+      loadingText: "Loading in-form players...",
+      url: "/api/players/in-form?gws=5&top=10",
+      errorLabel: "Failed to load in-form players",
+      onData: (data) => {
+        this.inFormData = data;
+        this.inFormDataLoaded = true;
+        this.renderInFormPlayers();
+      },
+    });
   }
 
   renderInFormPlayers() {
@@ -3370,25 +3358,18 @@ class FPLDraftApp {
   async loadFixturesData() {
     if (this.fixturesDataLoaded) return;
 
-    this.fixturesContainer.innerHTML = `
-      <div class="loading-stats">
-        <div class="spinner-small"></div>
-        <p>Loading fixtures...</p>
-      </div>
-    `;
-
-    try {
-      const response = await fetch("/api/fixtures/difficulty?gws=3");
-      if (!response.ok) throw new Error("API returned " + response.status);
-
-      this.fixturesData = await response.json();
-      this.fixturesDataLoaded = true;
-      this.renderFixtures();
-    } catch (error) {
-      this.fixturesContainer.innerHTML = `
-        <p class="empty-state error-state">Failed to load fixtures: ${error.message}</p>
-      `;
-    }
+    await this._fetchTabData({
+      container: this.fixturesContainer,
+      loadingText: "Loading fixtures...",
+      url: "/api/fixtures/difficulty?gws=3",
+      errorLabel: "Failed to load fixtures",
+      httpError: (response) => "API returned " + response.status,
+      onData: (data) => {
+        this.fixturesData = data;
+        this.fixturesDataLoaded = true;
+        this.renderFixtures();
+      },
+    });
   }
 
   renderFixtures() {

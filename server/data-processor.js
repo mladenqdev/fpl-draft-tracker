@@ -1167,20 +1167,6 @@ export class LeagueDataProcessor {
       console.error("Error fetching live data:", e.message);
     }
 
-    // The draft live feed sometimes freezes mid-fixture (players stuck on
-    // whatever minutes they had when it stalled) while the main FPL feed
-    // keeps updating. Scoring is identical in both games, so whenever the
-    // main feed has more minutes for a player, its stats are the truth.
-    try {
-      livePoints = await this._mergeFresherLiveStats(
-        livePoints,
-        currentGw,
-        playersMap
-      );
-    } catch (e) {
-      console.error("Error reconciling live stats:", e.message);
-    }
-
     // Get fixtures for current GW to determine if games have started.
     // A team can have MULTIPLE fixtures in a double gameweek, so this is
     // an array per team.
@@ -1231,6 +1217,24 @@ export class LeagueDataProcessor {
       }
     } catch (e) {
       console.error("Error fetching fixtures:", e.message);
+    }
+
+    // The draft live feed sometimes freezes mid-fixture (players stuck on
+    // whatever minutes they had when it stalled) while the main FPL feed
+    // keeps updating. Scoring is identical in both games, so whenever the
+    // main feed has more minutes for a player, its stats are the truth.
+    // With no fixtures scheduled (off-season, blank GW) there is nothing
+    // to reconcile, so the extra upstream fetch is skipped.
+    if (currentGw > 0 && gwFixtures.length > 0) {
+      try {
+        livePoints = await this._mergeFresherLiveStats(
+          livePoints,
+          currentGw,
+          playersMap
+        );
+      } catch (e) {
+        console.error("Error reconciling live stats:", e.message);
+      }
     }
 
     // Calculate provisional bonus points for each fixture

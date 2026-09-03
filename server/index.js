@@ -164,7 +164,6 @@ app.get('/api/config', (req, res) => {
   // keeps league-specific features (cash, legacy) exclusive to it. It is
   // never advertised in the UI; regulars have it in localStorage already.
   res.json({
-    configured: config.isConfigured(),
     league_id: config.LEAGUE_ID,
     home_league_id: config.LEAGUE_ID,
     vapid_public_key: config.VAPID_PUBLIC_KEY,
@@ -618,12 +617,7 @@ if (process.env.VERCEL !== '1') {
   console.log('FPL Draft Tracker (Node.js)');
   console.log('='.repeat(60));
 
-  if (!config.isConfigured()) {
-    console.log('\n⚠️  No league configured!');
-    console.log('Set the LEAGUE_ID env var or edit server/config.js');
-  } else {
-    console.log(`\n✓ Configured for League ID: ${config.LEAGUE_ID}`);
-  }
+  console.log(`\n✓ Configured for League ID: ${config.LEAGUE_ID}`);
 
   console.log(`\nStarting server at http://localhost:${port}`);
   console.log('='.repeat(60) + '\n');

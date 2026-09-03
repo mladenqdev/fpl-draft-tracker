@@ -19,10 +19,6 @@ export const config = {
     process.env.VAPID_PUBLIC_KEY ||
     'BOrxKyMdO5zd2o7LdH1bCjbZnXS-wTDuWmJSBRBMZzW6GepnJbQEsSVQY0NUFbtONgeXdnToaodgUGrQpTicYsc',
 
-  isConfigured() {
-    return !!this.LEAGUE_ID;
-  },
-
   pushConfigured() {
     return !!this.SUPABASE_URL && !!this.SUPABASE_SERVICE_ROLE_KEY;
   }
