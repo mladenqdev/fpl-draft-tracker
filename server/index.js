@@ -60,8 +60,13 @@ function validateLeagueId(leagueId) {
   if (!leagueId || typeof leagueId !== 'string') {
     return { valid: false, error: 'League ID is required' };
   }
+  // Whole string must be numeric - parseInt alone would truncate
+  // "3902d2d2" to 3902 and serve a league nobody asked for
+  if (!/^\d+$/.test(leagueId)) {
+    return { valid: false, error: 'Invalid league ID format' };
+  }
   const parsed = parseInt(leagueId, 10);
-  if (isNaN(parsed) || parsed <= 0 || parsed > 999999999) {
+  if (parsed <= 0 || parsed > 999999999) {
     return { valid: false, error: 'Invalid league ID format' };
   }
   return { valid: true, value: parsed };

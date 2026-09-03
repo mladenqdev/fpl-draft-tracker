@@ -748,9 +748,16 @@ class FPLDraftApp {
       this.showError("Please enter a league ID");
       return;
     }
+    // Server-side parseInt would silently truncate "3902d2d2" to league 3902
+    if (!/^\d+$/.test(leagueId)) {
+      this.showError("League ID must be a number");
+      return;
+    }
 
     this.leagueId = leagueId;
-    localStorage.setItem("fpl_league_id", leagueId);
+    // Newer load wins: a slower response for a previously selected league
+    // must not overwrite this one's data (chip switching)
+    const loadSeq = (this._leagueLoadSeq = (this._leagueLoadSeq ?? 0) + 1);
     document.getElementById("leagueChooser")?.classList.add("hidden");
     document.body.classList.remove("choosing-league");
 
@@ -761,8 +768,6 @@ class FPLDraftApp {
     if (!this.isHomeLeague && this.currentStandingsSubTab === "legacy") {
       this.switchStandingsSubTab("season");
     }
-    this._rememberLeague(leagueId);
-    this.renderLeagueChips();
 
     // Reset stats data when loading new league
     this.benchData = null;
@@ -807,15 +812,20 @@ class FPLDraftApp {
         gwRes.json(),
       ]);
 
+      if (loadSeq !== this._leagueLoadSeq) return;
+
       // Update UI
       this.leagueName.textContent = info.name;
       this.currentGw.textContent = `GW ${gwData.current_gameweek || "-"}`;
       this.leagueInfo.classList.remove("hidden");
 
-      if (info.name) {
-        this._rememberLeague(this.leagueId, info.name);
-        this.renderLeagueChips();
-      }
+      // Persist the league only now - a failed load must not leave a
+      // broken chip or a broken saved league behind
+      try {
+        localStorage.setItem("fpl_league_id", this.leagueId);
+      } catch {}
+      this._rememberLeague(this.leagueId, info.name);
+      this.renderLeagueChips();
 
       this.standingsData = standings;
       this.monthlyData = monthly;
@@ -826,12 +836,15 @@ class FPLDraftApp {
       // Player data cache is already cleared above (line 541)
 
     } catch (error) {
+      if (loadSeq !== this._leagueLoadSeq) return;
       this.showError(error.message);
     } finally {
-      this.showLoading(false);
-      // Runs even when the league fails to load (e.g. FPL updating) so
-      // league-independent tabs like Games and Player Data still work
-      this.loadCurrentTabData();
+      if (loadSeq === this._leagueLoadSeq) {
+        this.showLoading(false);
+        // Runs even when the league fails to load (e.g. FPL updating) so
+        // league-independent tabs like Games and Player Data still work
+        this.loadCurrentTabData();
+      }
     }
   }
 
@@ -1453,6 +1466,14 @@ class FPLDraftApp {
     const svg = wrap?.querySelector(".race-chart");
     const tooltip = wrap?.querySelector(".race-tooltip");
     const crosshair = svg?.querySelector(".race-crosshair");
+
+    // The chart is re-wired on every render, toggle and legacy recap open;
+    // without this the document-level listener from each wiring would
+    // outlive its chart and accumulate for the whole session.
+    this._raceHoverAbort?.abort();
+    this._raceHoverAbort = new AbortController();
+    const { signal } = this._raceHoverAbort;
+
     if (!wrap || !svg || !tooltip || !crosshair) return;
 
     const { gws, series } = raceData;
@@ -1543,9 +1564,13 @@ class FPLDraftApp {
       });
     });
     svg.addEventListener("mouseleave", hide);
-    document.addEventListener("click", (e) => {
-      if (!wrap.contains(e.target)) hide();
-    });
+    document.addEventListener(
+      "click",
+      (e) => {
+        if (!wrap.contains(e.target)) hide();
+      },
+      { signal }
+    );
   }
 
   _raceDomain(raceData, mode) {
@@ -2951,7 +2976,7 @@ class FPLDraftApp {
       players = players.filter(
         (p) =>
           p.name.toLowerCase().includes(query) ||
-          p.full_name.toLowerCase().includes(query) ||
+          (p.full_name || "").toLowerCase().includes(query) ||
           p.team.toLowerCase().includes(query)
       );
     }
@@ -3891,6 +3916,9 @@ class FPLDraftApp {
   async refreshLiveData() {
     if (!this.leagueId || !this.liveEntryId) return;
 
+    // Newest request wins: a response that outlives a newer request (slow
+    // network, overlapping 30s ticks, team switch) must not apply
+    const seq = (this._liveRefreshSeq = (this._liveRefreshSeq ?? 0) + 1);
     this.showLiveSpinner();
     try {
       const response = await fetch(
@@ -3899,6 +3927,7 @@ class FPLDraftApp {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
       const data = await response.json();
+      if (seq !== this._liveRefreshSeq) return;
 
       // Check for point changes
       const changes = this.detectPointChanges(data);
@@ -3908,12 +3937,15 @@ class FPLDraftApp {
       this.updateLiveStatus(true);
       this.scheduleLivePolling();
     } catch (error) {
+      if (seq !== this._liveRefreshSeq) return;
       // Keep the stale pitch visible, but be honest about the connection
       console.error("Error refreshing live data:", error);
       this.updateLiveStatus(false);
       this.scheduleLiveRetry();
     } finally {
-      this.hideLiveSpinner();
+      if (seq === this._liveRefreshSeq) {
+        this.hideLiveSpinner();
+      }
     }
   }
 
@@ -3975,10 +4007,11 @@ class FPLDraftApp {
     }
 
     // Group players by position for formation
-    const gk = data.starting_xi.filter((p) => p.position === "GK");
-    const def = data.starting_xi.filter((p) => p.position === "DEF");
-    const mid = data.starting_xi.filter((p) => p.position === "MID");
-    const fwd = data.starting_xi.filter((p) => p.position === "FWD");
+    const startingXi = data.starting_xi || [];
+    const gk = startingXi.filter((p) => p.position === "GK");
+    const def = startingXi.filter((p) => p.position === "DEF");
+    const mid = startingXi.filter((p) => p.position === "MID");
+    const fwd = startingXi.filter((p) => p.position === "FWD");
 
     container.innerHTML = `
       <div class="pitch-container">
@@ -4146,7 +4179,8 @@ class FPLDraftApp {
     this.errorMessage.textContent = message;
     this.errorToast.classList.remove("hidden");
 
-    setTimeout(() => {
+    clearTimeout(this._errorToastTimer);
+    this._errorToastTimer = setTimeout(() => {
       this.errorToast.classList.add("hidden");
     }, 5000);
   }
