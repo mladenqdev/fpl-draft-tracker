@@ -93,13 +93,23 @@ export class FPLDraftClient {
     );
   }
 
+  // Past gameweeks are finalized and never change, so their live/lineup
+  // payloads get a long TTL - the season-wide sweeps (bench, transactions)
+  // would otherwise refetch ~38 gameweeks on every 6h recompute.
+  async _pastGwTtl(eventId, liveTtl) {
+    const currentGw = await this.getCurrentGameweek();
+    return currentGw > 0 && eventId < currentGw
+      ? CACHE_TTL.FINISHED_GW
+      : liveTtl;
+  }
+
   async getEntryEvent(entryId, eventId) {
     return cache.wrap(
       `entry:${entryId}:event:${eventId}`,
       async () => {
         return this._get(`${this.baseUrl}/entry/${entryId}/event/${eventId}`);
       },
-      CACHE_TTL.ENTRY_EVENT,
+      await this._pastGwTtl(eventId, CACHE_TTL.ENTRY_EVENT),
       { staleTtl: CACHE_TTL.STALE_FALLBACK }
     );
   }
@@ -223,7 +233,7 @@ export class FPLDraftClient {
       async () => {
         return this._get(`${this.baseUrl}/event/${eventId}/live`);
       },
-      CACHE_TTL.LIVE_DATA,
+      await this._pastGwTtl(eventId, CACHE_TTL.LIVE_DATA),
       { staleTtl: CACHE_TTL.STALE_FALLBACK }
     );
   }
@@ -254,11 +264,12 @@ export class FPLDraftClient {
   }
 
   async getFixtureStats(fixtureId) {
-    // Fetch all fixtures and find the one we need (API doesn't have single fixture endpoint)
+    // Find the fixture in the shared fixtures cache (the API has no
+    // single-fixture endpoint)
     return cache.wrap(
       `fixture:${fixtureId}:stats`,
       async () => {
-        const fixtures = await this._get(`${this.fplUrl}/fixtures/`);
+        const fixtures = await this.getFixtures();
         const fixture = fixtures.find((f) => f.id === fixtureId);
         return fixture || null;
       },

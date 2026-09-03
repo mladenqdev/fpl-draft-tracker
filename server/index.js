@@ -225,8 +225,12 @@ app.delete('/api/push/subscribe', express.json(), async (req, res) => {
   }
 });
 
-// Cache stats endpoint (useful for monitoring)
+// Cache stats endpoint (monitoring) - local development only, the key
+// list has no business being public
 app.get('/api/cache/stats', (req, res) => {
+  if (process.env.VERCEL === '1') {
+    return res.status(404).json({ error: 'Not found' });
+  }
   res.json(cache.getStats());
 });
 

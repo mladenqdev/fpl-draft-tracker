@@ -22,6 +22,7 @@ const CACHE_TTL = {
   LIVE_DATA: 30,          // 30 seconds - live scores during games (FPL updates every 30s)
   FIXTURE_STATS: 30,      // 30 seconds - individual fixture stats
   STALE_FALLBACK: 3600,   // 1 hour - last-good copy served when an upstream fetch fails
+  FINISHED_GW: 86400,     // 24 hours - live/lineup data of past gameweeks (immutable)
   
   // Player data
   PLAYER_DATA: 10800,     // 3 hours - player data with stats (updated weekly)
@@ -54,6 +55,9 @@ class CacheManager {
       misses: 0,
       sets: 0,
     };
+
+    // In-flight upstream calls, keyed by cache key (see wrap)
+    this.pending = new Map();
   }
 
   /**
@@ -90,19 +94,6 @@ class CacheManager {
    */
   del(key) {
     return this.cache.del(key);
-  }
-
-  /**
-   * Delete all keys matching a pattern
-   * @param {string} pattern - Pattern to match (e.g., 'league:12345:*')
-   */
-  delPattern(pattern) {
-    const keys = this.cache.keys();
-    const regex = new RegExp(pattern.replace('*', '.*'));
-    const matchingKeys = keys.filter(key => regex.test(key));
-    if (matchingKeys.length > 0) {
-      this.cache.del(matchingKeys);
-    }
   }
 
   /**
@@ -146,24 +137,36 @@ class CacheManager {
       return cached;
     }
 
-    // Cache miss - execute function
-    try {
-      const result = await fn();
-      this.set(key, result, ttl);
-      if (opts.staleTtl) {
-        this.cache.set(`stale:${key}`, result, opts.staleTtl);
-      }
-      return result;
-    } catch (e) {
-      if (opts.staleTtl) {
-        const stale = this.cache.get(`stale:${key}`);
-        if (stale !== undefined) {
-          console.error(`Upstream failed for ${key}, serving stale copy:`, e.message);
-          return stale;
-        }
-      }
-      throw e;
+    // Concurrent misses on the same key share a single upstream call
+    const inFlight = this.pending.get(key);
+    if (inFlight) {
+      return inFlight;
     }
+
+    const promise = (async () => {
+      try {
+        const result = await fn();
+        this.set(key, result, ttl);
+        if (opts.staleTtl) {
+          this.cache.set(`stale:${key}`, result, opts.staleTtl);
+        }
+        return result;
+      } catch (e) {
+        if (opts.staleTtl) {
+          const stale = this.cache.get(`stale:${key}`);
+          if (stale !== undefined) {
+            console.error(`Upstream failed for ${key}, serving stale copy:`, e.message);
+            return stale;
+          }
+        }
+        throw e;
+      } finally {
+        this.pending.delete(key);
+      }
+    })();
+
+    this.pending.set(key, promise);
+    return promise;
   }
 }
 
