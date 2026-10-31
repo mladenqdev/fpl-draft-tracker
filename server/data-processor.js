@@ -1150,9 +1150,11 @@ export class LeagueDataProcessor {
 
     // Get live points for current GW
     let livePoints = {};
+    let draftFixtures = [];
     try {
       const liveData = await this.client.getEventLive(currentGw);
       const elements = liveData.elements ?? {};
+      draftFixtures = liveData.fixtures ?? [];
 
       if (Array.isArray(elements)) {
         livePoints = Object.fromEntries(
@@ -1170,53 +1172,58 @@ export class LeagueDataProcessor {
     // Get fixtures for current GW to determine if games have started.
     // A team can have MULTIPLE fixtures in a double gameweek, so this is
     // an array per team.
-    let fixturesByTeam = {};
-    const gwFixtures = [];
+    let gwFixtures = [];
     try {
       const fixtures = await this.client.getFixtures();
-      const filtered = fixtures.filter((f) => f.event === currentGw);
-      gwFixtures.push(...filtered);
-
-      const addFixture = (teamId, info) => {
-        if (!fixturesByTeam[teamId]) fixturesByTeam[teamId] = [];
-        fixturesByTeam[teamId].push(info);
-      };
-
-      for (const fixture of filtered) {
-        const homeTeamInfo = teamsMap[fixture.team_h] ?? {};
-        const awayTeamInfo = teamsMap[fixture.team_a] ?? {};
-        const started = fixture.started ?? false;
-        const finished =
-          fixture.finished_provisional ?? fixture.finished ?? false;
-
-        addFixture(fixture.team_h, {
-          fixture_id: fixture.id,
-          opponent: awayTeamInfo.short_name ?? "???",
-          opponent_name: awayTeamInfo.name ?? "Unknown",
-          is_home: true,
-          started,
-          finished,
-          kickoff: fixture.kickoff_time,
-        });
-        addFixture(fixture.team_a, {
-          fixture_id: fixture.id,
-          opponent: homeTeamInfo.short_name ?? "???",
-          opponent_name: homeTeamInfo.name ?? "Unknown",
-          is_home: false,
-          started,
-          finished,
-          kickoff: fixture.kickoff_time,
-        });
-      }
-
-      // Stable order for opponent labels
-      for (const teamFixtures of Object.values(fixturesByTeam)) {
-        teamFixtures.sort((a, b) =>
-          (a.kickoff ?? "").localeCompare(b.kickoff ?? "")
-        );
-      }
+      gwFixtures = fixtures.filter((f) => f.event === currentGw);
     } catch (e) {
       console.error("Error fetching fixtures:", e.message);
+    }
+    // Main API fixtures failing on a fresh serverless instance (no stale
+    // copy yet) used to blank every opponent and stop client polling. The
+    // draft live feed carries the same GW fixtures with the same team ids.
+    if (gwFixtures.length === 0) {
+      gwFixtures = draftFixtures.filter((f) => f.event === currentGw);
+    }
+
+    const fixturesByTeam = {};
+    const addFixture = (teamId, info) => {
+      if (!fixturesByTeam[teamId]) fixturesByTeam[teamId] = [];
+      fixturesByTeam[teamId].push(info);
+    };
+
+    for (const fixture of gwFixtures) {
+      const homeTeamInfo = teamsMap[fixture.team_h] ?? {};
+      const awayTeamInfo = teamsMap[fixture.team_a] ?? {};
+      const started = fixture.started ?? false;
+      const finished =
+        fixture.finished_provisional ?? fixture.finished ?? false;
+
+      addFixture(fixture.team_h, {
+        fixture_id: fixture.id,
+        opponent: awayTeamInfo.short_name ?? "???",
+        opponent_name: awayTeamInfo.name ?? "Unknown",
+        is_home: true,
+        started,
+        finished,
+        kickoff: fixture.kickoff_time,
+      });
+      addFixture(fixture.team_a, {
+        fixture_id: fixture.id,
+        opponent: homeTeamInfo.short_name ?? "???",
+        opponent_name: homeTeamInfo.name ?? "Unknown",
+        is_home: false,
+        started,
+        finished,
+        kickoff: fixture.kickoff_time,
+      });
+    }
+
+    // Stable order for opponent labels
+    for (const teamFixtures of Object.values(fixturesByTeam)) {
+      teamFixtures.sort((a, b) =>
+        (a.kickoff ?? "").localeCompare(b.kickoff ?? "")
+      );
     }
 
     // The draft live feed sometimes freezes mid-fixture (players stuck on
