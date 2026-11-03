@@ -32,6 +32,13 @@ const BIG_CASH_BY_RANK = { 1: 20000, 2: -8000, 3: -12000 };
 const MID_SEASON_GW = 19;
 const LAST_GW = 38;
 
+// Hand-settled months (home league only), keyed by month_key then entry id.
+// October 2026 ended in a points tie before a tie-breaker existed, so the
+// league agreed to split it.
+const MONTH_CASH_OVERRIDES = {
+  "2026-10": { 781: 1000, 196788: 1000, 195976: -2000 },
+};
+
 // Race chart geometry in viewBox coordinates. Shared by the chart itself and
 // the hover crosshair so the two can never drift apart.
 const RACE_GEOM = {
@@ -1910,7 +1917,7 @@ class FPLDraftApp {
     for (const month of this.monthlyData ?? []) {
       const complete = month.total_gws > 0 && month.played_gws >= month.total_gws;
       if (!complete) continue;
-      for (const e of month.entries) add(e.entry_id, CASH_BY_RANK[e.rank] ?? 0);
+      for (const e of month.entries) add(e.entry_id, this.monthCash(month, e));
     }
 
     // Per-entry gameweek points, collected from the monthly breakdown
@@ -1940,6 +1947,8 @@ class FPLDraftApp {
       }
     }
 
+    // Ties go to whoever scored more in the period's last GW, then the one
+    // before it, and so on.
     const settleBig = (throughGw) => {
       if (lastFinalizedGw < throughGw) return; // period not finished yet
       Object.keys(meta)
@@ -1948,13 +1957,27 @@ class FPLDraftApp {
           for (let gw = 1; gw <= throughGw; gw++) points += gwPoints[id]?.[gw] ?? 0;
           return { id, points };
         })
-        .sort((a, b) => b.points - a.points)
+        .sort((a, b) => {
+          if (b.points !== a.points) return b.points - a.points;
+          for (let gw = throughGw; gw >= 1; gw--) {
+            const diff = (gwPoints[b.id]?.[gw] ?? 0) - (gwPoints[a.id]?.[gw] ?? 0);
+            if (diff) return diff;
+          }
+          return 0;
+        })
         .forEach((row, i) => add(row.id, BIG_CASH_BY_RANK[i + 1] ?? 0));
     };
     settleBig(MID_SEASON_GW); // standings after GW19 (halfway)
     settleBig(LAST_GW); // final season standings
 
     return byEntry;
+  }
+
+  monthCash(month, entry) {
+    const override = this.isHomeLeague
+      ? MONTH_CASH_OVERRIDES[month.month_key]
+      : null;
+    return override?.[entry.entry_id] ?? CASH_BY_RANK[entry.rank] ?? 0;
   }
 
   rankClass(rank) {
@@ -2526,7 +2549,7 @@ class FPLDraftApp {
                                     ? `monthly-rank-${entry.rank}`
                                     : "";
                                 const cash = monthComplete
-                                  ? CASH_BY_RANK[entry.rank] ?? 0
+                                  ? this.monthCash(month, entry)
                                   : null;
 
                                 return `

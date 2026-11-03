@@ -189,9 +189,22 @@ export class LeagueDataProcessor {
       .map((monthKey) => {
         const monthInfo = monthlyData[monthKey];
         const entriesList = Object.values(monthInfo.entries);
-        const entriesSorted = entriesList.sort(
-          (a, b) => b.total_points - a.total_points
-        );
+        // Ties go to whoever scored more in the month's last GW, then the one
+        // before it, and so on.
+        const gwPointsDesc = (e) =>
+          [...e.gameweeks].sort((x, y) => y.gw - x.gw).map((g) => g.points);
+        const entriesSorted = entriesList.sort((a, b) => {
+          if (b.total_points !== a.total_points) {
+            return b.total_points - a.total_points;
+          }
+          const pa = gwPointsDesc(a);
+          const pb = gwPointsDesc(b);
+          for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+            const diff = (pb[i] ?? 0) - (pa[i] ?? 0);
+            if (diff) return diff;
+          }
+          return 0;
+        });
 
         // Add rank
         entriesSorted.forEach((entry, idx) => {
