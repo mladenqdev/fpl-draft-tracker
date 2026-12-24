@@ -99,7 +99,6 @@
             <nav class="sub-tabs standings-sub-tabs">
               <button class="sub-tab active" data-subtab="season">Season</button>
               <button class="sub-tab" data-subtab="monthly">Monthly</button>
-              <button class="sub-tab" data-subtab="race">Race</button>
               <button class="sub-tab" data-subtab="legacy">Legacy</button>
             </nav>
           </div>
@@ -130,6 +129,23 @@
                 </table>
               </div>
             </div>
+
+            <div class="card race-card" id="raceCard">
+              <div class="card-header race-header">
+                <h3>The Race</h3>
+                <div class="race-toggle" role="group" aria-label="Race view"></div>
+              </div>
+              <div class="race-body">
+                <p class="empty-state">Load a league to see the season race</p>
+              </div>
+            </div>
+
+            <div class="card race-card hidden" id="raceRecordsCard">
+              <div class="card-header">
+                <h3>Season Records</h3>
+              </div>
+              <div class="race-records"></div>
+            </div>
           </div>
 
           <!-- Monthly Sub-tab -->
@@ -138,21 +154,6 @@
               <p class="empty-state">
                 Enter a league ID to load monthly statistics
               </p>
-            </div>
-          </div>
-
-          <!-- Race Sub-tab -->
-          <div id="race-subtab" class="subtab-content">
-            <div class="card">
-              <div class="card-header">
-                <h3>Season Race</h3>
-                <p class="card-subtitle">
-                  Cumulative points gameweek by gameweek
-                </p>
-              </div>
-              <div id="raceContainer">
-                <p class="empty-state">Load a league to see the season race</p>
-              </div>
             </div>
           </div>
 
@@ -345,7 +346,14 @@
 
         <!-- Live Tab -->
         <section id="live-tab" class="tab-content">
-          <div class="card">
+          <div class="sub-tabs-wrap hidden" id="liveSubTabs">
+            <nav class="sub-tabs live-sub-tabs">
+              <button class="sub-tab active" data-subtab="live">Live</button>
+              <button class="sub-tab" data-subtab="pick">Pick team</button>
+              <button class="sub-tab" data-subtab="waivers">Waivers</button>
+            </nav>
+          </div>
+          <div class="card" id="liveCard">
             <div class="live-header">
               <div class="live-status">
                 <span class="live-indicator" id="liveIndicator"></span>
@@ -385,6 +393,10 @@
             <div id="liveContainer">
               <p class="empty-state">Select a team to view live points</p>
             </div>
+          </div>
+          <div id="fplSection">
+            <div class="card fpl-view-card hidden" id="fplViewCard"></div>
+            <div class="card fpl-link-card hidden" id="fplLinkCard"></div>
           </div>
         </section>
       </main>

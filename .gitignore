@@ -51,3 +51,6 @@ htmlcov/
 .claude
 .vercel
 .env*
+
+# Connect FPL local dev store (encrypted tokens + dev secret)
+.fpl-link.local.json*

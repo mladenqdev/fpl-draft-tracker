@@ -84,7 +84,7 @@ deliberately show a placeholder instead of the data:
 
 | Tab | Shows |
 |---|---|
-| Standings → Race | "The race starts once GW1 has been played" |
+| Standings → Season, The Race card | "The race starts once GW1 has been played" |
 | Stats → Bench Pts | "No bench points until GW1 has been played" |
 | Stats → Draft | board visible, no points, "Draft complete" card |
 

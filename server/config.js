@@ -19,6 +19,10 @@ export const config = {
     process.env.VAPID_PUBLIC_KEY ||
     'BOrxKyMdO5zd2o7LdH1bCjbZnXS-wTDuWmJSBRBMZzW6GepnJbQEsSVQY0NUFbtONgeXdnToaodgUGrQpTicYsc',
 
+  // Connect FPL: encrypts the stored FPL tokens (see fpl-link.js). At least
+  // 32 characters; without it the feature stays off on the deployment.
+  FPL_LINK_SECRET: process.env.FPL_LINK_SECRET || '',
+
   pushConfigured() {
     return !!this.SUPABASE_URL && !!this.SUPABASE_SERVICE_ROLE_KEY;
   }

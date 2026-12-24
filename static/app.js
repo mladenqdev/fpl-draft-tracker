@@ -39,13 +39,489 @@ const MONTH_CASH_OVERRIDES = {
   "2026-10": { 781: 1000, 196788: 1000, 195976: -2000 },
 };
 
-// Race chart geometry in viewBox coordinates. Shared by the chart itself and
-// the hover crosshair so the two can never drift apart.
-const RACE_GEOM = {
-  W: 800,
-  H: 400,
-  M: { top: 16, right: 118, bottom: 34, left: 52 },
+// Per-manager palette, assigned by entry id order. It covers 16 managers:
+// the second eight are a lighter tier picked to sit as far from the first
+// eight as possible. Sixteen hues cannot all be told apart by color
+// alone, so every line also carries an initials badge. The highlighted line
+// always uses the accent.
+const RACE_COLORS = [
+  "#059669",
+  "#d97706",
+  "#7c3aed",
+  "#db2777",
+  "#0284c7",
+  "#ca8a04",
+  "#dc2626",
+  "#4b5563",
+  "#67e8f9",
+  "#fde047",
+  "#f9a8d4",
+  "#d946ef",
+  "#84cc16",
+  "#a78bfa",
+  "#06b6d4",
+  "#a16207",
+];
+
+const RACE_MODES = {
+  gap: { label: "Behind the leader", axis: "Points behind the leader" },
+  place: { label: "Place", axis: "Place in the table" },
 };
+
+// Interactive race chart, used by the season and legacy views.
+// `root` holds a `.race-toggle` and a `.race-body` element, `data` is
+// `{gws, series}` as served by /story. Charts given the same `state` object
+// share their mode and highlighted team.
+class RaceChart {
+  constructor(root, data, { state, preferredEntry, escapeHtml }) {
+    this.root = root;
+    this.state = state;
+    this.preferredEntry = preferredEntry;
+    this.escapeHtml = escapeHtml;
+    this.gws = data.gws;
+    this.toggleEl = root.querySelector(".race-toggle");
+    this.bodyEl = root.querySelector(".race-body");
+
+    // Color follows the entry id order, not the array order, so a manager
+    // keeps one color although monthly entries arrive sorted by rank.
+    const ids = data.series.map((s) => s.entry_id).sort((a, b) => a - b);
+    const last = this.gws.length - 1;
+    this.series = data.series
+      .map((s) => ({
+        id: s.entry_id,
+        name: s.entry_name,
+        initials: RaceChart.initials(s.manager || s.entry_name),
+        color: RACE_COLORS[ids.indexOf(s.entry_id) % RACE_COLORS.length],
+        total: s.cumulative,
+        gap: this.gws.map(
+          (_, i) =>
+            s.cumulative[i] - Math.max(...data.series.map((o) => o.cumulative[i]))
+        ),
+        place: this.gws.map(
+          (_, i) =>
+            1 +
+            data.series.filter((o) => o.cumulative[i] > s.cumulative[i]).length
+        ),
+      }))
+      .sort((a, b) => b.total[last] - a.total[last]);
+
+    this.abort = new AbortController();
+    this.width = 0;
+    this.state.charts.add(this);
+    this.build();
+
+    this.resizeObserver = new ResizeObserver(() => this.onResize());
+    this.resizeObserver.observe(this.plotEl);
+    this.render();
+  }
+
+  destroy() {
+    this.abort.abort();
+    this.resizeObserver.disconnect();
+    clearTimeout(this.resizeTimer);
+    this.state.charts.delete(this);
+    this.toggleEl.innerHTML = "";
+    this.bodyEl.innerHTML = "";
+  }
+
+  static initials(name) {
+    const words = name.trim().split(/\s+/);
+    const letters =
+      words.length > 1
+        ? [...words[0]][0] + [...words[words.length - 1]][0]
+        : [...words[0]].slice(0, 2).join("");
+    return letters.toUpperCase();
+  }
+
+  // White initials vanish on the light tier of the palette
+  static isLight(hex) {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    return 0.299 * r + 0.587 * g + 0.114 * b > 150;
+  }
+
+  static lighten(hex, amount) {
+    const channels = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    return `rgb(${channels
+      .map((c) => Math.round(c + (255 - c) * amount))
+      .join(",")})`;
+  }
+
+  static ordinal(n) {
+    return n + ({ 1: "st", 2: "nd", 3: "rd" }[n] ?? "th");
+  }
+
+  // Monotone cubic (Fritsch-Carlson tangents): the curve never leaves the
+  // range of its two neighbouring points, so it cannot rise above the leader.
+  static curve(points) {
+    const n = points.length;
+    const f = (v) => v.toFixed(1);
+    let d = `M${f(points[0].x)},${f(points[0].y)}`;
+    if (n < 2) return d;
+
+    const slopes = points
+      .slice(1)
+      .map((p, i) => (p.y - points[i].y) / (p.x - points[i].x));
+    const tangents = points.map((_, i) => {
+      if (i === 0 || i === n - 1) return 0;
+      const [a, b] = [slopes[i - 1], slopes[i]];
+      if (a * b <= 0) return 0;
+      return Math.sign(a) * Math.min(2 * Math.abs(a), 2 * Math.abs(b), Math.abs(a + b) / 2);
+    });
+    if (n === 2) {
+      tangents.fill(slopes[0]);
+    } else {
+      tangents[0] = (3 * slopes[0] - tangents[1]) / 2;
+      tangents[n - 1] = (3 * slopes[n - 2] - tangents[n - 2]) / 2;
+    }
+
+    for (let i = 1; i < n; i++) {
+      const [p, q] = [points[i - 1], points[i]];
+      const h = (q.x - p.x) / 3;
+      d += `C${f(p.x + h)},${f(p.y + tangents[i - 1] * h)} ${f(q.x - h)},${f(
+        q.y - tangents[i] * h
+      )} ${f(q.x)},${f(q.y)}`;
+    }
+    return d;
+  }
+
+  get highlightId() {
+    const has = (id) => this.series.some((s) => s.id === id);
+    if (has(this.state.highlight)) return this.state.highlight;
+    const preferred = this.preferredEntry();
+    return has(preferred) ? preferred : this.series[0].id;
+  }
+
+  build() {
+    this.toggleEl.innerHTML = Object.entries(RACE_MODES)
+      .map(
+        ([mode, { label }]) =>
+          `<button type="button" class="race-toggle-btn" data-mode="${mode}">${label}</button>`
+      )
+      .join("");
+    this.bodyEl.innerHTML = `
+      <div class="race-plot">
+        <div class="race-svg"></div>
+        <div class="race-tooltip hidden"></div>
+      </div>
+      <div class="race-chips" role="group" aria-label="Highlighted team">
+        ${this.series
+          .map(
+            (s) => `
+          <button type="button" class="race-chip" data-entry="${s.id}">
+            <span class="race-chip-avatar" style="border-color:${
+              s.color
+            }">${this.escapeHtml(s.initials)}</span>
+            <span class="race-chip-name">${this.escapeHtml(s.name)}</span>
+          </button>`
+          )
+          .join("")}
+      </div>
+    `;
+    this.plotEl = this.bodyEl.querySelector(".race-plot");
+    this.svgHost = this.bodyEl.querySelector(".race-svg");
+    this.tooltip = this.bodyEl.querySelector(".race-tooltip");
+
+    const { signal } = this.abort;
+    const update = (changes) => {
+      Object.assign(this.state, changes);
+      this.state.charts.forEach((chart) => chart.render());
+    };
+    this.toggleEl.querySelectorAll("button").forEach((btn) =>
+      btn.addEventListener("click", () => update({ mode: btn.dataset.mode }), {
+        signal,
+      })
+    );
+    this.bodyEl.querySelectorAll(".race-chip").forEach((btn) =>
+      btn.addEventListener(
+        "click",
+        () => update({ highlight: Number(btn.dataset.entry) }),
+        { signal }
+      )
+    );
+
+    this.svgHost.addEventListener("click", (e) => this.showAt(e.clientX), {
+      signal,
+    });
+    this.svgHost.addEventListener(
+      "pointermove",
+      (e) => {
+        if (e.pointerType === "mouse") this.showAt(e.clientX);
+      },
+      { signal }
+    );
+    this.svgHost.addEventListener(
+      "pointerleave",
+      (e) => {
+        if (e.pointerType === "mouse") this.hideTooltip();
+      },
+      { signal }
+    );
+    document.addEventListener(
+      "pointerdown",
+      (e) => {
+        if (!this.svgHost.contains(e.target)) this.hideTooltip();
+      },
+      { signal }
+    );
+  }
+
+  onResize() {
+    const width = this.plotEl.clientWidth;
+    if (width === this.width) return;
+    clearTimeout(this.resizeTimer);
+    if (!width) {
+      // Hidden tab: forget the size so coming back always redraws
+      this.width = 0;
+    } else if (!this.width) {
+      this.render();
+    } else {
+      this.resizeTimer = setTimeout(() => this.render(), 120);
+    }
+  }
+
+  layout(width) {
+    const { mode } = this.state;
+    const narrow = width < 600;
+    const lastIdx = this.gws.length - 1;
+
+    let ticks;
+    if (mode === "place") {
+      ticks = this.series.map((_, i) => i + 1);
+    } else {
+      const lowest = -Math.min(...this.series.flatMap((s) => s.gap));
+      const step =
+        [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500].find(
+          (s) => s >= lowest / 7
+        ) ?? 1000;
+      const steps = Math.max(1, Math.ceil(lowest / step));
+      ticks = Array.from({ length: steps + 1 }, (_, i) => (i ? -i * step : 0));
+    }
+
+    const badgeR = narrow ? 12 : 13;
+    const heroR = narrow ? 16 : 17;
+    const plotH = narrow ? 290 : 310;
+    const top = heroR + 5;
+    const bottom = top + plotH;
+    const span = ticks[ticks.length - 1] - ticks[0] || 1;
+    const y = (v) => top + ((v - ticks[0]) / span) * plotH;
+
+    const badges = this.series.map((s) => {
+      const lineY = y(s[mode][lastIdx]);
+      return { s, lineY, y: lineY, r: s.id === this.highlightId ? heroR : badgeR };
+    });
+    this.spreadBadges(badges, top, bottom);
+    const spread = badges.some((b) => Math.abs(b.y - b.lineY) > 1);
+
+    const longestTick = Math.max(
+      ...ticks.map((t) => String(mode === "place" ? RaceChart.ordinal(t) : t).length)
+    );
+    const left = Math.max(narrow ? 50 : 58, 32 + longestTick * 7);
+    const right = width - (spread ? heroR * 2 + 26 : narrow ? 26 : 34);
+    const x = (i) => (lastIdx ? left + (i / lastIdx) * (right - left) : right);
+    const badgeX = right + (spread ? heroR + 18 : 0);
+
+    const colW = lastIdx ? (right - left) / lastIdx : right - left;
+    const rotate = colW < 44;
+    const every = rotate ? Math.ceil(22 / colW) : 1;
+    const height = bottom + (rotate ? 58 : 44);
+
+    return { mode, width, height, ticks, top, bottom, left, right, x, y, badges, badgeX, spread, rotate, every, colW };
+  }
+
+  spreadBadges(badges, top, bottom) {
+    const sorted = [...badges].sort((a, b) => a.y - b.y);
+    for (let pass = 0; pass < 200; pass++) {
+      let moved = false;
+      for (let i = 1; i < sorted.length; i++) {
+        const [a, b] = [sorted[i - 1], sorted[i]];
+        const overlap = a.r + b.r + 3 - (b.y - a.y);
+        if (overlap > 0.1) {
+          a.y -= overlap / 2;
+          b.y += overlap / 2;
+          moved = true;
+        }
+      }
+      for (const b of sorted) b.y = Math.min(bottom, Math.max(top, b.y));
+      if (!moved) return;
+    }
+  }
+
+  render() {
+    const { mode } = this.state;
+    const heroId = this.highlightId;
+    this.toggleEl
+      .querySelectorAll("button")
+      .forEach((b) => b.setAttribute("aria-pressed", b.dataset.mode === mode));
+    this.bodyEl
+      .querySelectorAll(".race-chip")
+      .forEach((b) =>
+        b.setAttribute("aria-pressed", Number(b.dataset.entry) === heroId)
+      );
+    this.hideTooltip();
+
+    const width = this.plotEl.clientWidth;
+    this.width = width;
+    if (!width) return;
+
+    const g = (this.geom = this.layout(width));
+    const hero = this.series.find((s) => s.id === heroId);
+    const others = this.series.filter((s) => s !== hero);
+    const path = (s) =>
+      RaceChart.curve(s[mode].map((v, i) => ({ x: g.x(i), y: g.y(v) })));
+
+    const grid = g.ticks
+      .map(
+        (v) => `
+        <line x1="${g.left - 8}" x2="${g.right}" y1="${g.y(v)}" y2="${g.y(v)}" class="race-grid" />
+        <text x="${g.left - 13}" y="${g.y(v) + 4}" class="race-axis-label" text-anchor="end">${
+          mode === "place" ? RaceChart.ordinal(v) : v
+        }</text>`
+      )
+      .join("");
+
+    const xLabelY = g.bottom + 36;
+    const xLabels = this.gws
+      .map((gw, i) => {
+        if (i % g.every) return "";
+        const lx = g.x(i);
+        return g.rotate
+          ? `<text transform="translate(${lx + 5},${g.bottom + 26}) rotate(-50)" class="race-axis-label" text-anchor="end">GW${gw}</text>`
+          : `<text x="${lx}" y="${xLabelY}" class="race-axis-label" text-anchor="middle">GW${gw}</text>`;
+      })
+      .join("");
+
+    const dimLines = others
+      .map(
+        (s) =>
+          `<path d="${path(s)}" class="race-line" stroke="${RaceChart.lighten(
+            s.color,
+            0.35
+          )}" />`
+      )
+      .join("");
+
+    // The glow is stacked translucent strokes because Safari does not
+    // reliably apply CSS drop-shadow to elements inside an SVG.
+    const heroPath = path(hero);
+    const heroLine = [17, 15, 13, 11, 9, 7, 5]
+      .map((w) => `<path d="${heroPath}" class="race-glow" stroke-width="${w}" />`)
+      .concat(`<path d="${heroPath}" class="race-line-hero" />`)
+      .join("");
+    const heroDots = hero[mode]
+      .map(
+        (v, i) =>
+          `<circle cx="${g.x(i)}" cy="${g.y(v)}" r="3.6" class="race-dot" />`
+      )
+      .join("");
+
+    const badges = [...g.badges]
+      .sort((a, b) => (a.s === hero) - (b.s === hero))
+      .map(({ s, lineY, y, r }) => {
+        const isHero = s === hero;
+        const connector = g.spread
+          ? `<line x1="${g.right}" y1="${lineY}" x2="${g.badgeX}" y2="${y}" class="${
+              isHero ? "race-line-hero" : "race-line"
+            }" stroke="${RaceChart.lighten(s.color, 0.35)}" />`
+          : "";
+        return `${connector}
+        <circle cx="${g.badgeX}" cy="${y}" r="${r - 1}" fill="${s.color}" class="race-badge${
+          isHero ? " hero" : ""
+        }" stroke="${RaceChart.lighten(s.color, 0.45)}" />
+        <text x="${g.badgeX}" y="${y}" dy="0.36em" class="race-badge-text${
+          isHero ? " hero" : ""
+        }${RaceChart.isLight(s.color) ? " on-light" : ""}" text-anchor="middle">${this.escapeHtml(s.initials)}</text>`;
+      })
+      .join("");
+
+    const midY = (g.top + g.bottom) / 2;
+    this.svgHost.innerHTML = `
+      <svg viewBox="0 0 ${width} ${g.height}" height="${g.height}" class="race-chart" role="img">
+        ${grid}
+        ${xLabels}
+        <text transform="translate(10,${midY}) rotate(-90)" class="race-axis-label" text-anchor="middle">${
+          RACE_MODES[mode].axis
+        }</text>
+        ${dimLines}
+        ${heroLine}
+        ${heroDots}
+        ${badges}
+        <g class="race-markers"></g>
+      </svg>
+    `;
+    const last = this.gws.length - 1;
+    this.svgHost.firstElementChild.setAttribute(
+      "aria-label",
+      `${RACE_MODES[mode].axis} after GW${this.gws[last]}. ${this.series
+        .map((s) => `${s.name}: ${this.describe(s, last)}`)
+        .join(", ")}`
+    );
+  }
+
+  describe(s, i) {
+    if (this.state.mode === "place") return RaceChart.ordinal(s.place[i]);
+    return s.gap[i] === 0 ? "leader" : `${s.gap[i]} pts`;
+  }
+
+  showAt(clientX) {
+    const g = this.geom;
+    if (!g) return;
+    const px = clientX - this.svgHost.getBoundingClientRect().left;
+    const reach = Math.max(20, g.colW / 2);
+    if (px < g.left - reach || px > g.badgeX + reach) {
+      this.hideTooltip();
+      return;
+    }
+    const last = this.gws.length - 1;
+    const i = Math.max(0, Math.min(last, Math.round((px - g.left) / g.colW)));
+    if (i === this.activeIdx) return;
+    this.activeIdx = i;
+
+    const heroId = this.highlightId;
+    const order = [...this.series].sort((a, b) => b.total[i] - a.total[i]);
+    this.tooltip.innerHTML = `
+      <div class="race-tooltip-title">GW${this.gws[i]}</div>
+      ${order
+        .map(
+          (s) => `
+        <div class="race-tooltip-row${s.id === heroId ? " hero" : ""}">
+          <span class="race-tooltip-name">${this.escapeHtml(s.name)}</span>
+          <span class="race-tooltip-value">: ${this.describe(s, i)}</span>
+        </div>`
+        )
+        .join("")}
+    `;
+    this.tooltip.classList.remove("hidden");
+
+    this.svgHost.querySelector(".race-markers").innerHTML = order
+      .sort((a, b) => (a.id === heroId) - (b.id === heroId))
+      .map(
+        (s) =>
+          `<circle cx="${g.x(i)}" cy="${g.y(s[g.mode][i])}" r="${
+            s.id === heroId ? 6.5 : 5.5
+          }" class="race-marker${s.id === heroId ? " hero" : ""}" fill="${RaceChart.lighten(
+            s.color,
+            0.2
+          )}" />`
+      )
+      .join("");
+
+    const { offsetWidth: w, offsetHeight: h } = this.tooltip;
+    const px0 = g.x(i);
+    const wanted = px0 + 12 + w <= g.width ? px0 + 12 : px0 - 12 - w;
+    const hero = this.series.find((s) => s.id === heroId);
+    const left = Math.max(0, Math.min(g.width - w, wanted));
+    const top = Math.max(0, Math.min(g.bottom - h, g.y(hero[g.mode][i]) + 10));
+    this.tooltip.style.left = `${left}px`;
+    this.tooltip.style.top = `${top}px`;
+  }
+
+  hideTooltip() {
+    this.activeIdx = null;
+    this.tooltip.classList.add("hidden");
+    const markers = this.svgHost.querySelector(".race-markers");
+    if (markers) markers.innerHTML = "";
+  }
+}
 
 class FPLDraftApp {
   constructor() {
@@ -71,6 +547,9 @@ class FPLDraftApp {
     this.draftDataLoaded = false;
     this.raceData = null;
     this.raceDataLoaded = false;
+    this.raceLoad = null;
+    this.raceCharts = new Set();
+    this.liveRaceState = this.newRaceState();
     this.transfersData = null;
     this.transfersDataLoaded = false;
     this.transfersManagerFilter = null;
@@ -96,6 +575,11 @@ class FPLDraftApp {
     this.livePollIsInterval = false;
     this.lastLivePoints = {};
 
+    // Live tab segments (Pick team / Waivers need a linked FPL account)
+    this.currentLiveSubTab = "live";
+    this.fplLinkConfig = null;
+    this.fplLink = { entryId: null };
+
     this.init();
   }
 
@@ -112,7 +596,8 @@ class FPLDraftApp {
     this.legacyContainer = document.getElementById("legacyContainer");
     this.benchStatsContainer = document.getElementById("benchStatsContainer");
     this.draftContainer = document.getElementById("draftContainer");
-    this.raceContainer = document.getElementById("raceContainer");
+    this.raceCard = document.getElementById("raceCard");
+    this.raceRecordsCard = document.getElementById("raceRecordsCard");
     this.transfersContainer = document.getElementById("transfersContainer");
     this.inFormContainer = document.getElementById("inFormContainer");
     this.fixturesContainer = document.getElementById("fixturesContainer");
@@ -148,6 +633,8 @@ class FPLDraftApp {
         const isStandingsSubTab = tab.closest(".standings-sub-tabs") !== null;
         if (isStandingsSubTab) {
           this.switchStandingsSubTab(tab.dataset.subtab);
+        } else if (tab.closest(".live-sub-tabs")) {
+          this.switchLiveSubTab(tab.dataset.subtab);
         } else {
           this.switchStatsSubTab(tab.dataset.subtab);
         }
@@ -228,7 +715,10 @@ class FPLDraftApp {
     // predjemo na Live (fragment-navigacija ne okida popstate)
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.addEventListener("message", (e) => {
-        if (e.data?.type === "open-live") this.switchTab("live");
+        if (e.data?.type === "open-live") {
+          this.currentLiveSubTab = "live";
+          this.switchTab("live");
+        }
       });
     }
 
@@ -239,8 +729,11 @@ class FPLDraftApp {
         this.stopLivePolling();
       } else if (this.currentTab === "live" && this.liveEntryId) {
         this.refreshLiveData();
+        this.loadFplView();
       }
     });
+
+    this.setupFplLink();
 
     // Legacy data is static, render it once up front
     this.renderLegacy();
@@ -518,11 +1011,19 @@ class FPLDraftApp {
 
     const parts = hash.split("/");
     const mainTab = parts[0];
-    const subTab = parts[1];
+    // Old links to the removed Race sub-tab: the chart now lives on Season
+    const subTab = parts[1] === "race" ? "season" : parts[1];
 
     // Valid main tabs
     const validTabs = ["standings", "games", "stats", "live"];
     if (validTabs.includes(mainTab)) {
+      // Applied by initLiveTab, which both paths below lead to
+      if (mainTab === "live") {
+        this.currentLiveSubTab = ["pick", "waivers"].includes(subTab)
+          ? subTab
+          : "live";
+      }
+
       // Just update visual state, don't trigger data loading
       if (visualOnly) {
         this.currentTab = mainTab;
@@ -538,7 +1039,6 @@ class FPLDraftApp {
           const validStandingsSubTabs = [
         "season",
         "monthly",
-        "race",
         ...(this.isHomeLeague ? ["legacy"] : []),
       ];
           if (validStandingsSubTabs.includes(subTab)) {
@@ -585,13 +1085,17 @@ class FPLDraftApp {
               });
           }
         }
+      } else if (mainTab === "live" && this.currentTab === "live") {
+        // Back and forward between the Live segments: the tab is already
+        // running, so nothing is reloaded or resubscribed
+        this.renderFplLink();
+        this.loadFplView();
       } else {
         this.switchTab(mainTab, false);
         if (mainTab === "standings" && subTab) {
           const validStandingsSubTabs = [
         "season",
         "monthly",
-        "race",
         ...(this.isHomeLeague ? ["legacy"] : []),
       ];
           if (validStandingsSubTabs.includes(subTab)) {
@@ -622,6 +1126,11 @@ class FPLDraftApp {
       hash += "/" + this.currentStandingsSubTab;
     } else if (this.currentTab === "stats") {
       hash += "/" + this.currentStatsSubTab;
+    } else if (
+      this.currentTab === "live" &&
+      this.currentLiveSubTab !== "live"
+    ) {
+      hash += "/" + this.currentLiveSubTab;
     }
     history.pushState(null, "", "#" + hash);
   }
@@ -633,6 +1142,7 @@ class FPLDraftApp {
       this.homeLeagueId = String(config.home_league_id ?? config.league_id ?? "");
       this.vapidPublicKey = config.vapid_public_key || "";
       this.pushBackendEnabled = !!config.push_enabled;
+      this.fplLinkConfig = config.fpl_link || null;
       this.updateNotifyButton();
       this.ensurePushSubscription();
 
@@ -789,6 +1299,16 @@ class FPLDraftApp {
     if (!this.isHomeLeague && this.currentStandingsSubTab === "legacy") {
       this.switchStandingsSubTab("season");
     }
+    if (!this.isHomeLeague) {
+      // Pick team and Waivers are home-league only too
+      if (this.currentLiveSubTab !== "live") {
+        this.currentLiveSubTab = "live";
+        if (this.currentTab === "live") {
+          history.replaceState(null, "", "#live");
+        }
+      }
+      this.syncFplLink();
+    }
 
     // Reset stats data when loading new league
     this.benchData = null;
@@ -799,6 +1319,10 @@ class FPLDraftApp {
     this.draftDataLoaded = false;
     this.raceData = null;
     this.raceDataLoaded = false;
+    this.raceLoad = null;
+    this.destroyRaceCharts(this.raceCard);
+    this.raceRecordsCard.classList.add("hidden");
+    this.liveRaceState.highlight = null;
     this.transfersData = null;
     this.transfersDataLoaded = false;
     this.transfersManagerFilter = null;
@@ -876,8 +1400,7 @@ class FPLDraftApp {
     }
     if (
       this.currentTab === "standings" &&
-      this.currentStandingsSubTab === "race" &&
-      !this.raceDataLoaded
+      this.currentStandingsSubTab === "season"
     ) {
       this.loadRaceData();
     }
@@ -933,6 +1456,7 @@ class FPLDraftApp {
     errorLabel,
     httpError,
     onData,
+    isCurrent = () => true,
   }) {
     container.innerHTML = `
       <div class="loading-stats">
@@ -947,8 +1471,10 @@ class FPLDraftApp {
         throw new Error(httpError ? httpError(response) : errorLabel);
       }
 
-      onData(await response.json());
+      const data = await response.json();
+      if (isCurrent()) onData(data);
     } catch (error) {
+      if (!isCurrent()) return;
       container.innerHTML = `
         <p class="empty-state error-state">${errorLabel}: ${error.message}</p>
       `;
@@ -1164,260 +1690,81 @@ class FPLDraftApp {
   }
 
   async loadRaceData() {
-    if (this.raceDataLoaded || !this.leagueId) return;
+    if (this.raceDataLoaded || this.raceLoad || !this.leagueId) return;
+
+    // Identifies this request, so a slow answer for a league the user has
+    // already switched away from is dropped
+    const load = (this.raceLoad = {});
+    this.destroyRaceCharts(this.raceCard);
+    this.raceRecordsCard.classList.add("hidden");
 
     await this._fetchTabData({
-      container: this.raceContainer,
+      container: this.raceCard.querySelector(".race-body"),
       loadingText: "Loading season race...",
       url: `/api/league/${this.leagueId}/story`,
       errorLabel: "Failed to load season race",
+      isCurrent: () => this.raceLoad === load,
       onData: (data) => {
         this.raceData = data;
         this.raceDataLoaded = true;
         this.renderRace();
       },
     });
-  }
 
-  // Fixed per-entry palette (validated for CVD + dark surface contrast)
-  // Draft leagues allow up to 8 managers - one distinct color each
-  static RACE_COLORS = [
-    "#059669",
-    "#d97706",
-    "#7c3aed",
-    "#db2777",
-    "#0284c7",
-    "#ca8a04",
-    "#dc2626",
-    "#4b5563",
-  ];
-
-  raceSeriesColor(series) {
-    return FPLDraftApp.RACE_COLORS[
-      series.color_index % FPLDraftApp.RACE_COLORS.length
-    ];
+    if (this.raceLoad === load) this.raceLoad = null;
   }
 
   renderRace() {
-    if (!this.raceData || !this.raceData.series?.length) {
-      this.raceContainer.innerHTML =
-        '<p class="empty-state">No race data available</p>';
+    const showEmpty = (text) => {
+      this.raceCard.querySelector(".race-body").innerHTML =
+        `<p class="empty-state">${text}</p>`;
+    };
+
+    if (!this.raceData?.series?.length) {
+      showEmpty("No race data available");
       return;
     }
-
     if (!this.raceData.gws?.length) {
-      this.raceContainer.innerHTML =
-        '<p class="empty-state">The race starts once GW1 has been played</p>';
+      showEmpty("The race starts once GW1 has been played");
       return;
     }
 
-    this.raceContainer.innerHTML = this.buildRaceView(this.raceData, "total");
-    this.wireRaceView(this.raceContainer, this.raceData);
+    this.mountRaceChart(this.raceCard, this.raceData);
+
+    const records = this.renderRaceRecords(this.raceData);
+    this.raceRecordsCard.querySelector(".race-records").innerHTML = records;
+    this.raceRecordsCard.classList.toggle("hidden", !records);
   }
 
-  // Builds the complete race section (toggle + chart + records) for any
-  // season's data - used by the live Race tab and the Legacy season recap
-  buildRaceView(raceData, mode) {
-    const legend = raceData.series
-      .map(
-        (s) => `
-        <span class="legend-chip">
-          <span class="legend-dot" style="background:${this.raceSeriesColor(
-            s
-          )}"></span>
-          ${this.escapeHtml(s.manager)}
-        </span>`
-      )
-      .join("");
-
-    return `
-      <div class="race-view" data-race-mode="${mode}">
-        <div class="race-controls">
-          <div class="race-toggle">
-            <button class="race-toggle-btn ${
-              mode === "total" ? "active" : ""
-            }" data-race-mode="total">Total points</button>
-            <button class="race-toggle-btn ${
-              mode === "gap" ? "active" : ""
-            }" data-race-mode="gap">Gap to leader</button>
-          </div>
-          <div class="race-legend">${legend}</div>
-        </div>
-        <div class="race-chart-wrap">
-          ${this.renderRaceChart(raceData, mode)}
-          <div class="race-tooltip hidden"></div>
-        </div>
-        ${this.renderRaceRecords(raceData)}
-      </div>
-    `;
+  newRaceState() {
+    return { mode: "gap", highlight: null, charts: new Set() };
   }
 
-  wireRaceView(rootEl, raceData) {
-    const view = rootEl.querySelector(".race-view");
-    if (!view) return;
-
-    view.querySelectorAll(".race-toggle-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const mode = btn.dataset.raceMode;
-        if (view.dataset.raceMode === mode) return;
-        view.dataset.raceMode = mode;
-        view
-          .querySelectorAll(".race-toggle-btn")
-          .forEach((b) => b.classList.toggle("active", b === btn));
-        view.querySelector(".race-chart-wrap").innerHTML = `
-          ${this.renderRaceChart(raceData, mode)}
-          <div class="race-tooltip hidden"></div>
-        `;
-        this.wireRaceHover(view, raceData);
-      });
-    });
-
-    this.wireRaceHover(view, raceData);
-  }
-
-  renderRaceChart(raceData, mode) {
-    const { gws, series } = raceData;
-
-    const { W, H, M } = RACE_GEOM;
-    const plotW = W - M.left - M.right;
-    const plotH = H - M.top - M.bottom;
-
-    // Values per mode: cumulative totals, or deficit to the leader (<= 0)
-    const leaderAt = gws.map((_, i) =>
-      Math.max(...series.map((s) => s.cumulative[i]))
-    );
-    const valueAt = (s, i) =>
-      mode === "total" ? s.cumulative[i] : s.cumulative[i] - leaderAt[i];
-
-    let minV = Infinity;
-    let maxV = -Infinity;
-    for (const s of series) {
-      gws.forEach((_, i) => {
-        const v = valueAt(s, i);
-        if (v < minV) minV = v;
-        if (v > maxV) maxV = v;
-      });
-    }
-    if (mode === "total") minV = 0;
-    if (mode === "gap") maxV = 0;
-    if (minV === maxV) maxV = minV + 1;
-
-    const x = (i) => M.left + (i / (gws.length - 1 || 1)) * plotW;
-    const y = (v) => M.top + (1 - (v - minV) / (maxV - minV)) * plotH;
-
-    // ~5 y ticks on round values
-    const rawStep = (maxV - minV) / 4;
-    const magnitude = Math.pow(10, Math.floor(Math.log10(rawStep)));
-    const step =
-      [1, 2, 2.5, 5, 10]
-        .map((m) => m * magnitude)
-        .find((s) => s >= rawStep) ?? rawStep;
-    const yTicks = [];
-    for (let v = Math.ceil(minV / step) * step; v <= maxV; v += step) {
-      yTicks.push(Math.round(v));
-    }
-
-    const gridLines = yTicks
-      .map(
-        (v) => `
-        <line x1="${M.left}" y1="${y(v)}" x2="${W - M.right}" y2="${y(
-          v
-        )}" class="race-grid" />
-        <text x="${M.left - 8}" y="${y(v) + 4}" class="race-axis-label" text-anchor="end">${v}</text>`
-      )
-      .join("");
-
-    const xTickGws = gws.filter(
-      (gw) => gw === 1 || gw % 5 === 0 || gw === gws.length
-    );
-    const xLabels = xTickGws
-      .map(
-        (gw) => `
-        <text x="${x(gw - 1)}" y="${
-          H - M.bottom + 20
-        }" class="race-axis-label" text-anchor="middle">${gw}</text>`
-      )
-      .join("");
-
-    const lines = series
-      .map((s) => {
-        const points = gws
-          .map((_, i) => `${x(i).toFixed(1)},${y(valueAt(s, i)).toFixed(1)}`)
-          .join(" ");
-        return `<polyline points="${points}" fill="none" stroke="${this.raceSeriesColor(
-          s
-        )}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />`;
+  mountRaceChart(
+    root,
+    data,
+    {
+      state = this.liveRaceState,
+      preferredEntry = () => Number(localStorage.getItem("fpl_default_team")),
+    } = {}
+  ) {
+    this.raceCharts.add(
+      new RaceChart(root, data, {
+        state,
+        preferredEntry,
+        escapeHtml: this.escapeHtml,
       })
-      .join("");
+    );
+  }
 
-    // Direct labels at line ends, nudged apart if they collide
-    const lastIdx = gws.length - 1;
-    const labelTargets = series
-      .map((s) => ({
-        series: s,
-        y: y(valueAt(s, lastIdx)),
-        value: valueAt(s, lastIdx),
-      }))
-      .sort((a, b) => a.y - b.y);
-    for (let i = 1; i < labelTargets.length; i++) {
-      if (labelTargets[i].y - labelTargets[i - 1].y < 16) {
-        labelTargets[i].y = labelTargets[i - 1].y + 16;
-      }
+  // Must run before the markup around a chart is replaced: each chart holds a
+  // document listener and a ResizeObserver
+  destroyRaceCharts(container) {
+    for (const chart of this.raceCharts) {
+      if (!container.contains(chart.root)) continue;
+      chart.destroy();
+      this.raceCharts.delete(chart);
     }
-    const endLabels = labelTargets
-      .map(
-        (t) => `
-        <circle cx="${x(lastIdx)}" cy="${y(
-          valueAt(t.series, lastIdx)
-        ).toFixed(1)}" r="3.5" fill="${this.raceSeriesColor(t.series)}" />
-        <text x="${x(lastIdx) + 10}" y="${t.y + 4}" class="race-end-label">
-          ${this.escapeHtml(t.series.manager.split(" ")[0])} ${t.value}
-        </text>`
-      )
-      .join("");
-
-    // Invisible hover columns + crosshair + hover dots
-    const colW = plotW / (gws.length - 1 || 1);
-    const hoverColumns = gws
-      .map((gw, i) => {
-        const cx = x(i);
-        const rectX = i === 0 ? M.left : cx - colW / 2;
-        const rectW =
-          i === 0 || i === gws.length - 1 ? colW / 2 : colW;
-        return `<rect x="${rectX.toFixed(1)}" y="${M.top}" width="${rectW.toFixed(
-          1
-        )}" height="${plotH}" fill="transparent" class="race-hover-col" data-gw-index="${i}" />`;
-      })
-      .join("");
-
-    const hoverDots = series
-      .map(
-        (s) => `
-        <circle r="4" class="race-hover-dot hidden" data-series="${
-          s.entry_id
-        }" fill="${this.raceSeriesColor(
-          s
-        )}" stroke="var(--bg-card)" stroke-width="2" />`
-      )
-      .join("");
-
-    return `
-      <svg viewBox="0 0 ${W} ${H}" class="race-chart" role="img"
-           aria-label="Cumulative points race chart">
-        ${gridLines}
-        ${xLabels}
-        <text x="${M.left + plotW / 2}" y="${
-      H - 2
-    }" class="race-axis-label" text-anchor="middle">Gameweek</text>
-        <line x1="0" y1="${M.top}" x2="0" y2="${
-      M.top + plotH
-    }" class="race-crosshair hidden" />
-        ${lines}
-        ${endLabels}
-        ${hoverDots}
-        ${hoverColumns}
-      </svg>
-    `;
   }
 
   renderRaceRecords(raceData) {
@@ -1441,7 +1788,7 @@ class FPLDraftApp {
     if (r.weeks_at_top?.length) {
       cards.push({
         label: "👑 Weeks at #1",
-        value: `${r.weeks_at_top[0].manager.split(" ")[0]} — ${
+        value: `${r.weeks_at_top[0].manager.split(" ")[0]}: ${
           r.weeks_at_top[0].count
         }`,
         detail: r.weeks_at_top
@@ -1487,142 +1834,6 @@ class FPLDraftApp {
           .join("")}
       </div>
     `;
-  }
-
-  wireRaceHover(view, raceData) {
-    const wrap = view.querySelector(".race-chart-wrap");
-    const svg = wrap?.querySelector(".race-chart");
-    const tooltip = wrap?.querySelector(".race-tooltip");
-    const crosshair = svg?.querySelector(".race-crosshair");
-
-    // The chart is re-wired on every render, toggle and legacy recap open;
-    // without this the document-level listener from each wiring would
-    // outlive its chart and accumulate for the whole session.
-    this._raceHoverAbort?.abort();
-    this._raceHoverAbort = new AbortController();
-    const { signal } = this._raceHoverAbort;
-
-    if (!wrap || !svg || !tooltip || !crosshair) return;
-
-    const { gws, series } = raceData;
-    const mode = view.dataset.raceMode;
-    const leaderAt = gws.map((_, i) =>
-      Math.max(...series.map((s) => s.cumulative[i]))
-    );
-
-    const { W, H, M } = RACE_GEOM;
-    const plotW = W - M.left - M.right;
-    const plotH = H - M.top - M.bottom;
-
-    const showGw = (i, colRect) => {
-      const rows = series
-        .map((s) => ({
-          series: s,
-          value:
-            mode === "total"
-              ? s.cumulative[i]
-              : s.cumulative[i] - leaderAt[i],
-          gwPoints: s.gw_points[i],
-        }))
-        .sort((a, b) => b.value - a.value);
-
-      tooltip.innerHTML = `
-        <div class="race-tooltip-title">Gameweek ${gws[i]}</div>
-        ${rows
-          .map(
-            (row) => `
-          <div class="race-tooltip-row">
-            <span class="legend-dot" style="background:${this.raceSeriesColor(
-              row.series
-            )}"></span>
-            <span class="race-tooltip-name">${this.escapeHtml(
-              row.series.manager.split(" ")[0]
-            )}</span>
-            <span class="race-tooltip-value">${row.value}</span>
-            <span class="race-tooltip-gw-pts">(+${row.gwPoints})</span>
-          </div>`
-          )
-          .join("")}
-      `;
-      tooltip.classList.remove("hidden");
-
-      // Position tooltip near the hovered column, clamped to the wrapper
-      const wrapRect = wrap.getBoundingClientRect();
-      const colBox = colRect.getBoundingClientRect();
-      let left = colBox.left - wrapRect.left + colBox.width / 2 + 12;
-      if (left + tooltip.offsetWidth > wrapRect.width - 8) {
-        left = colBox.left - wrapRect.left - tooltip.offsetWidth - 12;
-      }
-      tooltip.style.left = `${Math.max(8, left)}px`;
-      tooltip.style.top = "24px";
-
-      // Crosshair + dots in SVG coordinates
-      const svgX = M.left + (i / (gws.length - 1 || 1)) * plotW;
-      crosshair.setAttribute("x1", svgX);
-      crosshair.setAttribute("x2", svgX);
-      crosshair.classList.remove("hidden");
-
-      svg.querySelectorAll(".race-hover-dot").forEach((dot) => {
-        const s = series.find(
-          (sr) => String(sr.entry_id) === dot.dataset.series
-        );
-        if (!s) return;
-        const minMax = this._raceDomain(raceData, mode);
-        const v =
-          mode === "total" ? s.cumulative[i] : s.cumulative[i] - leaderAt[i];
-        const yPos =
-          M.top + (1 - (v - minMax.min) / (minMax.max - minMax.min)) * plotH;
-        dot.setAttribute("cx", svgX);
-        dot.setAttribute("cy", yPos);
-        dot.classList.remove("hidden");
-      });
-    };
-
-    const hide = () => {
-      tooltip.classList.add("hidden");
-      crosshair.classList.add("hidden");
-      svg
-        .querySelectorAll(".race-hover-dot")
-        .forEach((dot) => dot.classList.add("hidden"));
-    };
-
-    svg.querySelectorAll(".race-hover-col").forEach((col) => {
-      const i = parseInt(col.dataset.gwIndex, 10);
-      col.addEventListener("mouseenter", () => showGw(i, col));
-      col.addEventListener("click", (e) => {
-        e.stopPropagation();
-        showGw(i, col);
-      });
-    });
-    svg.addEventListener("mouseleave", hide);
-    document.addEventListener(
-      "click",
-      (e) => {
-        if (!wrap.contains(e.target)) hide();
-      },
-      { signal }
-    );
-  }
-
-  _raceDomain(raceData, mode) {
-    const { gws, series } = raceData;
-    const leaderAt = gws.map((_, i) =>
-      Math.max(...series.map((s) => s.cumulative[i]))
-    );
-    let min = Infinity;
-    let max = -Infinity;
-    for (const s of series) {
-      gws.forEach((_, i) => {
-        const v =
-          mode === "total" ? s.cumulative[i] : s.cumulative[i] - leaderAt[i];
-        if (v < min) min = v;
-        if (v > max) max = v;
-      });
-    }
-    if (mode === "total") min = 0;
-    if (mode === "gap") max = 0;
-    if (min === max) max = min + 1;
-    return { min, max };
   }
 
   async loadTransfersData() {
@@ -1996,6 +2207,8 @@ class FPLDraftApp {
   }
 
   renderLegacy() {
+    this.destroyRaceCharts(this.legacyContainer);
+
     if (!LEGACY_SEASONS.length) {
       this.legacyContainer.innerHTML =
         '<p class="empty-state">No past seasons yet</p>';
@@ -2063,6 +2276,7 @@ class FPLDraftApp {
   }
 
   async openLegacySeason(seasonData) {
+    this.destroyRaceCharts(this.legacyContainer);
     this.legacyContainer.innerHTML = `
       <div class="loading-stats">
         <div class="spinner-small"></div>
@@ -2093,9 +2307,16 @@ class FPLDraftApp {
           ${
             snap.story?.series?.length
               ? `
+          <div class="card legacy-detail-card" id="legacyRace">
+            <div class="card-header race-header">
+              <h3>Season Race</h3>
+              <div class="race-toggle" role="group" aria-label="Race view"></div>
+            </div>
+            <div class="race-body"></div>
+          </div>
           <div class="card legacy-detail-card">
-            <div class="card-header"><h3>Season Race</h3></div>
-            ${this.buildRaceView(snap.story, "total")}
+            <div class="card-header"><h3>Season Records</h3></div>
+            ${this.renderRaceRecords(snap.story)}
           </div>`
               : ""
           }
@@ -2121,12 +2342,25 @@ class FPLDraftApp {
       `;
 
       if (snap.story?.series?.length) {
-        this.wireRaceView(this.legacyContainer, snap.story);
+        this.mountRaceChart(
+          document.getElementById("legacyRace"),
+          snap.story,
+          {
+            state: this.newRaceState(),
+            // The podium is the agreed result; points alone miss tie-breaks
+            preferredEntry: () =>
+              snap.story.series.find(
+                (s) =>
+                  s.manager?.toLowerCase() === champion?.manager.toLowerCase()
+              )?.entry_id ?? null,
+          }
+        );
       }
       document
         .getElementById("legacyBackBtn")
         .addEventListener("click", () => this.renderLegacy());
     } catch (error) {
+      this.destroyRaceCharts(this.legacyContainer);
       this.legacyContainer.innerHTML = `
         <p class="empty-state error-state">
           Failed to load season recap: ${error.message}
@@ -2581,6 +2815,7 @@ class FPLDraftApp {
             `;
       })
       .join("");
+
   }
 
   renderBenchStats() {
@@ -2722,6 +2957,10 @@ class FPLDraftApp {
       this.updateUrl();
     }
 
+    if (tabName === "standings" && this.currentStandingsSubTab === "season") {
+      this.loadRaceData();
+    }
+
     // Load games data when games tab is selected
     if (tabName === "games") {
       this.loadGamesData();
@@ -2761,7 +3000,7 @@ class FPLDraftApp {
       this.updateUrl();
     }
 
-    if (subTabName === "race" && !this.raceDataLoaded && this.leagueId) {
+    if (subTabName === "season") {
       this.loadRaceData();
     }
   }
@@ -3507,6 +3746,7 @@ class FPLDraftApp {
     }
 
     this.updateNotifyButton();
+    this.syncFplLink();
   }
 
   setupLiveInfoTooltip() {
@@ -3598,6 +3838,7 @@ class FPLDraftApp {
           this.loadLiveData();
           this.updateDefaultButton();
           this.syncPushTeam();
+          this.syncFplLink();
         }
       });
 
@@ -4171,6 +4412,1305 @@ class FPLDraftApp {
               fill="${color || "#666"}" stroke="#333" stroke-width="1"/>
       </svg>
     `;
+  }
+
+  // ================== FPL ACCOUNT LINK ==================
+  // Links the selected team to its real FPL Draft account (PKCE login on
+  // premierleague.com, code pasted back by hand). Everything here renders
+  // outside #liveContainer so live polling never re-renders it.
+  // this.fplLink holds all state for the selected team and is replaced when
+  // the team changes, so async code compares it to spot stale responses.
+
+  setupFplLink() {
+    const section = document.getElementById("fplSection");
+    if (!section) return;
+
+    const actions = {
+      open: () => this.openFplConnect(),
+      close: () => this.updateFplLink({ open: false, error: "", input: "" }),
+      paste: () => this.pasteFplCode(),
+      "ask-disconnect": () => this.updateFplLink({ confirming: true }),
+      "cancel-disconnect": () => this.updateFplLink({ confirming: false }),
+      disconnect: () => this.disconnectFpl(),
+
+      "reload-team": () => this.loadFplTeam(),
+      "tap-player": (id) => this.tapFplPlayer(id),
+      "reset-pick": () => this.resetFplLineup(),
+      "save-pick": () => this.saveFplLineup(),
+
+      "reload-waivers": () => this.loadFplTransactions(),
+      "claim-up": (index) => this.moveFplClaim(index, -1),
+      "claim-down": (index) => this.moveFplClaim(index, 1),
+      "claim-remove": (index) => this.removeFplClaim(index),
+      "reset-waivers": () => this.resetFplClaims(),
+      "save-waivers": () => this.saveFplClaims(),
+
+      "picker-open": () => this.openFplPicker(),
+      "picker-close": () => this.closeFplPicker(),
+      "picker-back": () => this.backFplPicker(),
+      "picker-pos": (_, el) => this.filterFplPicker({ pos: el.dataset.pos }),
+      "picker-more": () => {
+        this.fplLink.picker.shown += 30;
+        this.renderFplPickerResults();
+      },
+      "picker-reload": () => this.loadFplFreeAgents(),
+      "pick-in": (id) => this.pickFplPlayerIn(id),
+      "pick-out": (id) => this.pickFplPlayerOut(id),
+      sign: () => this.signFplFreeAgent(),
+    };
+    section.addEventListener("click", (e) => {
+      const el = e.target.closest("[data-fpl-action]");
+      if (el) actions[el.dataset.fplAction](Number(el.dataset.id), el);
+    });
+    section.addEventListener("input", (e) => {
+      if (e.target.id === "fplLinkInput") this.fplLink.input = e.target.value;
+      if (e.target.id === "fplPickerSearch") {
+        Object.assign(this.fplLink.picker, { query: e.target.value, shown: 30 });
+        this.renderFplPickerResults();
+      }
+    });
+    section.addEventListener("change", (e) => {
+      if (e.target.id === "fplPickerSort") {
+        Object.assign(this.fplLink.picker, { sort: e.target.value, shown: 30 });
+        this.renderFplPickerResults();
+      }
+    });
+    section.addEventListener("submit", (e) => {
+      e.preventDefault();
+      this.submitFplCode(this.fplLink.input);
+    });
+  }
+
+  // liveEntryId survives a league switch, so also check it belongs here
+  isFplLinkAvailable() {
+    return (
+      !!this.fplLinkConfig?.enabled &&
+      this.isHomeLeague &&
+      !!this.liveEntryId &&
+      !!this.standingsData?.some((e) => e.entry_id === this.liveEntryId)
+    );
+  }
+
+  getFplLinkKey(entryId) {
+    return localStorage.getItem("fpl_link_" + entryId);
+  }
+
+  // Call whenever the selected team or league may have changed. An open
+  // connect panel and unsaved edits survive as long as the team stays the same.
+  syncFplLink() {
+    const entryId = this.isFplLinkAvailable() ? this.liveEntryId : null;
+    if (this.fplLink.entryId !== entryId) this.fplLink = { entryId };
+    this.renderFplLink();
+    this.loadFplView();
+  }
+
+  switchLiveSubTab(subTabName, updateUrl = true) {
+    if (this.fplLink.message?.view === this.currentLiveSubTab) {
+      this.fplLink.message = null;
+    }
+    this.currentLiveSubTab = subTabName;
+    if (updateUrl) this.updateUrl();
+    this.renderFplLink();
+    this.loadFplView();
+  }
+
+  // Refetches what the visible segment shows, never on top of unsaved edits
+  loadFplView() {
+    const link = this.fplLink;
+    const view = this.currentLiveSubTab;
+    if (view === "live" || !link.entryId || link.saving) return;
+    if (!this.getFplLinkKey(link.entryId)) return;
+
+    if (view === "pick" && !link.teamLoading && !this.isFplLineupDirty()) {
+      this.loadFplTeam();
+    }
+    if (
+      view === "waivers" &&
+      !link.txLoading &&
+      !link.picker &&
+      !this.areFplClaimsDirty()
+    ) {
+      this.loadFplTransactions();
+    }
+  }
+
+  updateFplLink(changes) {
+    Object.assign(this.fplLink, changes);
+    this.renderFplLink();
+  }
+
+  // The server may rotate tokens on any call, so requests never overlap.
+  // Without a body it is a GET.
+  fplRequest(path, body) {
+    const run = async () => {
+      let response;
+      try {
+        response = await fetch(
+          "/api/fpl/" + path,
+          body && {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          }
+        );
+      } catch {
+        throw new Error("Could not reach the server. Try again.");
+      }
+      const data = await response.json().catch(() => null);
+      if (data?.diagnostics) {
+        console.info("[fpl-link]", path, data.diagnostics);
+      }
+      if (!response.ok || !data) {
+        const error = new Error(
+          data?.error || "Something went wrong. Try again."
+        );
+        error.code = data?.code;
+        throw error;
+      }
+      return data;
+    };
+    const result = (this._fplQueue ?? Promise.resolve()).then(run);
+    this._fplQueue = result.catch(() => {});
+    return result;
+  }
+
+  // Request on behalf of the connected team. A dead link drops the key and
+  // replaces this.fplLink, so callers see their own link as stale.
+  async fplTeamRequest(path, body = {}) {
+    const link = this.fplLink;
+    const key = this.getFplLinkKey(link.entryId);
+    const send = () => this.fplRequest(path, { key, ...body });
+    try {
+      try {
+        return await send();
+      } catch (error) {
+        if (error.code !== "link_invalid") throw error;
+        // The server refuses before anything reaches FPL, so asking again is
+        // safe. It covers a login renewed by another request at that moment.
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        return await send();
+      }
+    } catch (error) {
+      // A reconnect may have replaced the key in the meantime
+      if (
+        error.code === "link_invalid" &&
+        this.getFplLinkKey(link.entryId) === key
+      ) {
+        localStorage.removeItem("fpl_link_" + link.entryId);
+        if (link === this.fplLink) {
+          this.fplLink = { entryId: link.entryId, notice: error.message };
+          this.renderFplLink();
+        }
+      }
+      throw error;
+    }
+  }
+
+  toBase64Url(bytes) {
+    return btoa(String.fromCharCode(...bytes))
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "");
+  }
+
+  // Reused until a connect succeeds, otherwise reopening the panel would
+  // invalidate a code the user is about to paste
+  getFplVerifier() {
+    let verifier = localStorage.getItem("fpl_pkce");
+    if (!verifier) {
+      verifier = this.toBase64Url(crypto.getRandomValues(new Uint8Array(48)));
+      localStorage.setItem("fpl_pkce", verifier);
+    }
+    return verifier;
+  }
+
+  async buildFplAuthorizeUrl() {
+    const { authorize_url, client_id, redirect_uri, scope } =
+      this.fplLinkConfig;
+    const digest = await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(this.getFplVerifier())
+    );
+    const params = new URLSearchParams({
+      client_id,
+      redirect_uri,
+      response_type: "code",
+      scope,
+      code_challenge: this.toBase64Url(new Uint8Array(digest)),
+      code_challenge_method: "S256",
+      response_mode: "fragment",
+    });
+    return authorize_url + "?" + params.toString().replace(/\+/g, "%20");
+  }
+
+  async openFplConnect() {
+    const link = this.fplLink;
+    this.updateFplLink({ open: true, error: "", notice: "", authorizeUrl: "" });
+    try {
+      link.authorizeUrl = await this.buildFplAuthorizeUrl();
+    } catch (error) {
+      console.error("Building the FPL login link failed:", error);
+      link.error = "Could not prepare the FPL login. It needs HTTPS.";
+    }
+    if (link === this.fplLink) this.renderFplLink();
+  }
+
+  async pasteFplCode() {
+    const link = this.fplLink;
+    let text = "";
+    try {
+      text = (await navigator.clipboard.readText()).trim();
+    } catch {}
+    if (link !== this.fplLink || link.busy) return;
+    if (!text) {
+      document.getElementById("fplLinkInput")?.focus();
+      return;
+    }
+    // Clipboards hold unrelated private things (passwords included); only
+    // an FPL address is sent without the user seeing it in the input first
+    if (!/code=|premierleague\.com/.test(text)) {
+      this.updateFplLink({
+        error: "That is not the FPL address. Copy it again in step 2.",
+      });
+      return;
+    }
+    link.input = text;
+    this.submitFplCode(text);
+  }
+
+  async submitFplCode(value) {
+    const link = this.fplLink;
+    const url = (value || "").trim();
+    if (link.busy) return;
+    if (!url) {
+      document.getElementById("fplLinkInput")?.focus();
+      return;
+    }
+    if (url === this._lastFplCode) {
+      this.updateFplLink({
+        error: "You already tried that address. Get a new code in step 2.",
+      });
+      return;
+    }
+
+    this._lastFplCode = url;
+    this.updateFplLink({ busy: true, error: "" });
+    try {
+      const data = await this.fplRequest("connect", {
+        url,
+        verifier: this.getFplVerifier(),
+        league_id: this.leagueId,
+        entry_id: link.entryId,
+      });
+      localStorage.setItem("fpl_link_" + data.entry_id, data.key);
+      localStorage.removeItem("fpl_pkce");
+      Object.assign(link, { open: false, input: "" });
+      // The FPL login decides the team, not the dropdown
+      if (Number(data.entry_id) !== link.entryId) {
+        link.notice = `Connected ${data.entry_name}. Select that team in the Live view to see it.`;
+      }
+    } catch (error) {
+      link.error = error.message;
+      // The code may still be good when the failure was not about the code
+      if (!["bad_code", "bad_request", "no_entry"].includes(error.code)) {
+        this._lastFplCode = null;
+      }
+    }
+    link.busy = false;
+    this.syncFplLink();
+  }
+
+  async disconnectFpl() {
+    const { entryId } = this.fplLink;
+    const key = this.getFplLinkKey(entryId);
+    localStorage.removeItem("fpl_link_" + entryId);
+    this.fplLink = { entryId };
+    this.renderFplLink();
+    if (!key) return;
+    try {
+      await this.fplRequest("disconnect", { key });
+    } catch (error) {
+      console.error("FPL disconnect failed:", error);
+      this.showError(
+        "Disconnected on this device, but the server copy may remain."
+      );
+    }
+  }
+
+  renderFplLink() {
+    const viewCard = document.getElementById("fplViewCard");
+    const linkCard = document.getElementById("fplLinkCard");
+    if (!viewCard || !linkCard) return;
+
+    const link = this.fplLink;
+    const view = link.entryId ? this.currentLiveSubTab : "live";
+    const connected = !!link.entryId && !!this.getFplLinkKey(link.entryId);
+    const showView = view !== "live" && connected;
+
+    document
+      .getElementById("liveSubTabs")
+      .classList.toggle("hidden", !link.entryId);
+    document.querySelectorAll(".live-sub-tabs .sub-tab").forEach((tab) => {
+      tab.classList.toggle("active", tab.dataset.subtab === view);
+    });
+    document.getElementById("liveCard").classList.toggle("hidden", view !== "live");
+    viewCard.classList.toggle("hidden", !showView);
+    linkCard.classList.toggle("hidden", view === "live");
+
+    const restoreFocus = this.captureFplFocus();
+    viewCard.innerHTML = !showView
+      ? ""
+      : view === "pick"
+        ? this.renderFplPick(link)
+        : this.renderFplWaivers(link);
+    const pickerSearch = document.getElementById("fplPickerSearch");
+    if (pickerSearch) {
+      pickerSearch.value = link.picker.query;
+      this.renderFplPickerResults();
+    }
+
+    if (view === "live") {
+      linkCard.innerHTML = "";
+    } else if (connected) {
+      linkCard.innerHTML = this.renderFplAccount(link);
+    } else if (link.open) {
+      linkCard.innerHTML = this.renderFplConnectPanel(link);
+      // Set as properties: escapeHtml does not cover attribute quotes
+      document.getElementById("fplLinkInput").value = link.input || "";
+      if (link.authorizeUrl && !link.busy) {
+        document.getElementById("fplLinkAuthorize").href = link.authorizeUrl;
+      }
+    } else {
+      linkCard.innerHTML = `
+        <div class="fpl-link-header">
+          <h3>FPL account</h3>
+          <button class="btn btn-primary" type="button" data-fpl-action="open">Connect FPL</button>
+        </div>
+        ${
+          link.notice
+            ? `<p class="fpl-link-notice" role="status">${this.escapeHtml(link.notice)}</p>`
+            : ""
+        }
+      `;
+    }
+
+    if (link.saving) {
+      document
+        .querySelectorAll("#fplSection button, #fplSection input, #fplSection select")
+        .forEach((el) => (el.disabled = true));
+    }
+    restoreFocus();
+  }
+
+  // Re-rendering replaces the focused element; put focus on its successor
+  captureFplFocus() {
+    const el = document.activeElement;
+    if (!el?.closest("#fplSection")) return () => {};
+    const { fplAction, id, pos } = el.dataset;
+    const selector = el.id
+      ? "#" + el.id
+      : `[data-fpl-action="${fplAction}"]` +
+        (id ? `[data-id="${id}"]` : "") +
+        (pos ? `[data-pos="${pos}"]` : "");
+    return () =>
+      document
+        .querySelector("#fplSection " + selector)
+        ?.focus({ preventScroll: true });
+  }
+
+  renderFplConnectPanel(link) {
+    const disabled = link.busy ? "disabled" : "";
+    const canPaste = !!navigator.clipboard?.readText;
+    return `
+      <div class="fpl-link-header">
+        <h3>Connect FPL</h3>
+        <button class="btn fpl-link-secondary" type="button" data-fpl-action="close" ${disabled}>Cancel</button>
+      </div>
+      <ol class="fpl-link-steps">
+        <li>
+          <h4>Log in on FPL</h4>
+          <p>Open FPL Draft and log in there as usual. Already logged in? Go straight to step 2.</p>
+          <a class="btn fpl-link-secondary" href="https://draft.premierleague.com/" target="_blank" rel="noopener" ${
+            link.busy ? 'aria-disabled="true"' : ""
+          }>Open FPL Draft</a>
+        </li>
+        <li>
+          <h4>Get your code</h4>
+          <p>You're logged in, so FPL goes straight to FPL Draft with a code in the address. Copy the whole address.</p>
+          <a class="btn btn-primary" id="fplLinkAuthorize" role="link" target="_blank" rel="noopener" ${
+            link.authorizeUrl && !link.busy ? "" : 'aria-disabled="true"'
+          }>Get your code</a>
+        </li>
+        <li>
+          <h4>Paste it here</h4>
+          <p>Come back and paste it. Be quick: the address only works for about a minute.</p>
+          <form class="fpl-link-form">
+            ${
+              canPaste
+                ? `<button class="btn btn-primary" type="button" data-fpl-action="paste" ${disabled}>Paste</button>`
+                : ""
+            }
+            <input type="text" id="fplLinkInput" aria-label="FPL address with the code" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://draft.premierleague.com/#code=..." ${disabled} />
+            <button class="btn fpl-link-secondary" id="fplLinkSubmit" type="submit" ${disabled}>${
+              link.busy ? "Connecting..." : "Connect"
+            }</button>
+          </form>
+          ${
+            link.error
+              ? `<p class="fpl-link-error" role="alert">${this.escapeHtml(link.error)}</p>`
+              : ""
+          }
+        </li>
+      </ol>
+    `;
+  }
+
+  renderFplAccount(link) {
+    const entry = this.standingsData?.find((e) => e.entry_id === link.entryId);
+    const status = [entry?.entry_name, this.formatFplLinkStatus(link.status)]
+      .filter(Boolean)
+      .join(" · ");
+    return `
+      <div class="fpl-link-header">
+        <div class="fpl-link-account">
+          <h3>FPL account · <span class="fpl-link-status">Connected</span></h3>
+          <p>${this.escapeHtml(status)}</p>
+        </div>
+        ${
+          link.confirming
+            ? ""
+            : '<button class="btn fpl-link-secondary" type="button" data-fpl-action="ask-disconnect">Disconnect</button>'
+        }
+      </div>
+      ${
+        link.confirming
+          ? `
+        <div class="fpl-link-confirm">
+          <span>Disconnect this team?</span>
+          <button class="btn fpl-link-secondary" type="button" data-fpl-action="cancel-disconnect">Cancel</button>
+          <button class="btn fpl-link-danger" type="button" data-fpl-action="disconnect">Disconnect</button>
+        </div>`
+          : ""
+      }
+    `;
+  }
+
+  formatFplLinkStatus(status) {
+    if (!status) return "";
+    const minutes = Math.floor(Number(status.expires_in_s) / 60);
+    const refreshes = Number(status.refresh_count);
+    const parts = [];
+    if (Number.isFinite(minutes)) {
+      parts.push(
+        minutes > 0 ? `Token valid for ${minutes} min` : "Token about to expire"
+      );
+    }
+    if (refreshes > 0) parts.push(`refreshed ${refreshes}×`);
+    return parts.join(" · ");
+  }
+
+  // Same format as the deadlines on the Games tab
+  formatFplTime(isoString) {
+    return new Date(isoString).toLocaleDateString("en-US", {
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  }
+
+  renderFplLoading(text) {
+    return `
+      <div class="loading-stats">
+        <div class="spinner-small"></div>
+        <p>${text}</p>
+      </div>`;
+  }
+
+  renderFplError(message, retryAction) {
+    return `
+      <div class="fpl-link-retry">
+        <p class="fpl-link-error" role="alert">${this.escapeHtml(message)}</p>
+        <button class="btn fpl-link-secondary" type="button" data-fpl-action="${retryAction}">Try again</button>
+      </div>`;
+  }
+
+  // Unsaved-changes bar, or the outcome of the last save
+  renderFplBar({ view, dirty, resetLabel }) {
+    const link = this.fplLink;
+    const message = link.message?.view === view ? link.message : null;
+    if (!dirty && !message) return "";
+    const messageHtml = message
+      ? `<p class="${
+          message.error ? "fpl-link-error" : "fpl-link-success"
+        }" role="${message.error ? "alert" : "status"}">${this.escapeHtml(message.text)}</p>`
+      : "";
+    return `
+      <div class="fpl-bar">
+        ${messageHtml}
+        ${
+          dirty
+            ? `
+          <div class="fpl-bar-row">
+            <span>Not saved on FPL yet</span>
+            <button class="btn fpl-link-secondary" type="button" data-fpl-action="reset-${view}">${resetLabel}</button>
+            <button class="btn btn-primary" type="button" data-fpl-action="save-${view}">${
+              link.saving ? "Saving..." : "Save on FPL"
+            }</button>
+          </div>`
+            : ""
+        }
+      </div>`;
+  }
+
+  renderFplJersey(player) {
+    // Goes into an attribute, so accept nothing but a plain short name
+    const team = /^[A-Z]{3}$/.test(player.team_short) ? player.team_short : "";
+    const path = this.getJerseyPath(
+      team,
+      player.pos === "GKP" ? "GK" : player.pos
+    );
+    const fallback = this.renderFallbackJersey();
+    return path
+      ? `<img src="${path}" alt="" class="jersey-img" onerror="this.style.display='none';this.nextElementSibling.style.display='block';" /><span class="jersey-fallback" style="display:none;">${fallback}</span>`
+      : fallback;
+  }
+
+  renderFplPlayer(player) {
+    const posClass = { GKP: "gk", DEF: "def", MID: "mid", FWD: "fwd" }[
+      player.pos
+    ];
+    return `
+      <span class="fpl-player">
+        <span class="fpl-player-jersey">${this.renderFplJersey(player)}</span>
+        <span class="fpl-player-name">${this.escapeHtml(player.web_name)}</span>
+        <span class="player-pos pos-${posClass}">${this.escapeHtml(player.pos)}</span>
+        <span class="fpl-player-team">${this.escapeHtml(player.team_short)}</span>
+      </span>`;
+  }
+
+  // ================== PICK TEAM ==================
+  // link.lineup is the edited order of element ids: 0-10 the XI, 11 the bench
+  // goalkeeper, 12-14 the outfield bench in substitution order.
+
+  async loadFplTeam() {
+    const link = this.fplLink;
+    const seq = (link.teamSeq = (link.teamSeq ?? 0) + 1);
+    this.updateFplLink({ teamLoading: true, teamError: "" });
+    try {
+      const team = await this.fplTeamRequest("team");
+      if (link !== this.fplLink || seq !== link.teamSeq) return;
+      // Edits made while this was loading win; saving reports a stale squad
+      if (this.isFplLineupDirty()) link.status = team.link;
+      else this.applyFplTeam(team);
+    } catch (error) {
+      if (link !== this.fplLink || seq !== link.teamSeq) return;
+      link.teamError = error.message;
+    }
+    this.updateFplLink({ teamLoading: false });
+  }
+
+  applyFplTeam(team) {
+    const link = this.fplLink;
+    link.team = team;
+    link.status = team.link ?? link.status;
+    link.lineup = this.getFplSavedLineup(team);
+    if (!link.lineup.includes(link.selected)) link.selected = null;
+  }
+
+  getFplSavedLineup(team) {
+    return [...team.picks]
+      .sort((a, b) => a.position - b.position)
+      .map((p) => p.element);
+  }
+
+  // Order inside the XI means nothing, order on the bench does
+  isFplLineupDirty() {
+    const { team, lineup } = this.fplLink;
+    if (!team || !lineup) return false;
+    const saved = this.getFplSavedLineup(team);
+    const savedXi = new Set(saved.slice(0, 11));
+    return (
+      lineup.slice(0, 11).some((id) => !savedXi.has(id)) ||
+      lineup.slice(11).some((id, i) => id !== saved[11 + i])
+    );
+  }
+
+  isFplFormationLegal(players) {
+    const count = (pos) => players.filter((p) => p.pos === pos).length;
+    const between = (pos, min, max) => count(pos) >= min && count(pos) <= max;
+    return (
+      players.length === 11 &&
+      between("GKP", 1, 1) &&
+      between("DEF", 3, 5) &&
+      between("MID", 2, 5) &&
+      between("FWD", 1, 3)
+    );
+  }
+
+  swapFplLineup(lineup, idA, idB) {
+    return lineup.map((id) => (id === idA ? idB : id === idB ? idA : id));
+  }
+
+  getFplSwapTargets(selectedId) {
+    const { team, lineup } = this.fplLink;
+    const byId = new Map(team.picks.map((p) => [p.element, p]));
+    const from = lineup.indexOf(selectedId);
+    return new Set(
+      lineup.filter((id, to) => {
+        if (to === from || (from < 11 && to < 11)) return false;
+        // Two bench players: only the outfield order can change
+        if (from >= 11 && to >= 11) return from > 11 && to > 11;
+        const xi = this.swapFplLineup(lineup, selectedId, id).slice(0, 11);
+        return this.isFplFormationLegal(xi.map((i) => byId.get(i)));
+      })
+    );
+  }
+
+  tapFplPlayer(id) {
+    const link = this.fplLink;
+    link.message = null;
+    if (link.selected === id) {
+      link.selected = null;
+    } else if (link.selected && this.getFplSwapTargets(link.selected).has(id)) {
+      link.lineup = this.swapFplLineup(link.lineup, link.selected, id);
+      link.selected = null;
+    } else {
+      link.selected = id;
+    }
+    this.renderFplLink();
+  }
+
+  resetFplLineup() {
+    const link = this.fplLink;
+    this.updateFplLink({
+      lineup: this.getFplSavedLineup(link.team),
+      selected: null,
+      message: null,
+    });
+  }
+
+  async saveFplLineup() {
+    const link = this.fplLink;
+    if (link.saving) return;
+    this.updateFplLink({ saving: true, selected: null, message: null });
+    let stale = false;
+    try {
+      const team = await this.fplTeamRequest("team/save", {
+        starting: link.lineup.slice(0, 11),
+        bench: link.lineup.slice(11),
+      });
+      if (link !== this.fplLink) return;
+      this.applyFplTeam(team);
+      link.message = { view: "pick", text: "Saved on FPL" };
+    } catch (error) {
+      if (link !== this.fplLink) return;
+      link.message = { view: "pick", text: error.message, error: true };
+      stale = error.code === "stale_team";
+    }
+    if (stale) Object.assign(link, { team: null, lineup: null });
+    this.updateFplLink({ saving: false });
+    if (stale) this.loadFplTeam();
+  }
+
+  renderFplPick(link) {
+    const { team, lineup } = link;
+    const bar = this.renderFplBar({
+      view: "pick",
+      dirty: this.isFplLineupDirty(),
+      resetLabel: "Reset",
+    });
+    const error = link.teamError
+      ? this.renderFplError(link.teamError, "reload-team")
+      : "";
+    if (!team) {
+      return (error || this.renderFplLoading("Loading your team...")) + bar;
+    }
+
+    const header = `
+      <div class="fpl-view-header">
+        <h3>${team.event ? `Gameweek ${Number(team.event)}` : "Next gameweek"}</h3>
+        ${team.deadline ? `<p>Deadline ${this.formatFplTime(team.deadline)}</p>` : ""}
+      </div>`;
+    if (!team.picks.length) {
+      return `${header}${error}<p class="empty-state">No squad on FPL yet</p>`;
+    }
+
+    const byId = new Map(team.picks.map((p) => [p.element, p]));
+    const players = lineup.map((id) => byId.get(id));
+    const targets = link.selected ? this.getFplSwapTargets(link.selected) : null;
+    const row = (pos) => players.slice(0, 11).filter((p) => p.pos === pos);
+    const formation = ["DEF", "MID", "FWD"]
+      .map((pos) => row(pos).length)
+      .join("-");
+    const card = (p) => {
+      const isSelected = p.element === link.selected;
+      const state = isSelected
+        ? "is-selected"
+        : targets
+          ? targets.has(p.element)
+            ? "is-target"
+            : "is-dimmed"
+          : "";
+      return `
+        <button class="player-card fpl-pick-card ${state}" type="button" data-fpl-action="tap-player" data-id="${Number(p.element)}" aria-pressed="${isSelected}">
+          <span class="jersey">${this.renderFplJersey(p)}</span>
+          <span class="player-name-tag">${this.escapeHtml(p.web_name)}</span>
+          <span class="player-points-tag fixture-display">${this.escapeHtml(p.team_short)}</span>
+        </button>`;
+    };
+    const hint = !targets
+      ? "Tap a player to start a swap"
+      : targets.size
+        ? "Tap a highlighted player to swap"
+        : "No legal swap for this player";
+
+    return `
+      ${header}
+      ${error}
+      <div class="pitch-container">
+        <div class="pitch">
+          <div class="pitch-score-badge fpl-formation-badge">${formation}</div>
+          ${["GKP", "DEF", "MID", "FWD"]
+            .map(
+              (pos) =>
+                `<div class="pitch-row ${pos === "GKP" ? "gk" : pos.toLowerCase()}">${row(pos).map(card).join("")}</div>`
+            )
+            .join("")}
+        </div>
+        <div class="bench-section">
+          <div class="bench-title">Bench</div>
+          <div class="bench-players">
+            ${players
+              .slice(11)
+              .map(
+                (p, i) =>
+                  `<div class="fpl-bench-slot"><span>${i || "GK"}</span>${card(p)}</div>`
+              )
+              .join("")}
+          </div>
+        </div>
+        <p class="fpl-hint">${hint}</p>
+      </div>
+      ${bar}
+    `;
+  }
+
+  // ================== WAIVERS ==================
+  // link.claims is the edited claims list; link.tx.claims is what FPL has.
+
+  async loadFplTransactions() {
+    const link = this.fplLink;
+    const seq = (link.txSeq = (link.txSeq ?? 0) + 1);
+    this.updateFplLink({ txLoading: true, txError: "" });
+    try {
+      const tx = await this.fplTeamRequest("transactions");
+      if (link !== this.fplLink || seq !== link.txSeq) return;
+      link.status = tx.link ?? link.status;
+      if (!this.areFplClaimsDirty()) {
+        Object.assign(link, { tx, claims: tx.claims });
+      }
+    } catch (error) {
+      if (link !== this.fplLink || seq !== link.txSeq) return;
+      link.txError = error.message;
+    }
+    this.updateFplLink({ txLoading: false });
+  }
+
+  areFplClaimsDirty() {
+    const { tx, claims } = this.fplLink;
+    if (!tx || !claims) return false;
+    return (
+      claims.length !== tx.claims.length ||
+      claims.some(
+        (c, i) =>
+          c.element_in !== tx.claims[i].element_in ||
+          c.element_out !== tx.claims[i].element_out
+      )
+    );
+  }
+
+  moveFplClaim(index, step) {
+    const claims = [...this.fplLink.claims];
+    const [claim] = claims.splice(index, 1);
+    claims.splice(index + step, 0, claim);
+    this.updateFplLink({ claims, message: null });
+  }
+
+  removeFplClaim(index) {
+    const claims = this.fplLink.claims.filter((_, i) => i !== index);
+    this.updateFplLink({ claims, message: null });
+  }
+
+  resetFplClaims() {
+    this.updateFplLink({ claims: this.fplLink.tx.claims, message: null });
+  }
+
+  async saveFplClaims() {
+    const link = this.fplLink;
+    if (link.saving) return;
+    this.updateFplLink({ saving: true, message: null });
+    let reload = true;
+    try {
+      const { claims } = await this.fplTeamRequest("waivers/save", {
+        claims: link.claims.map(({ element_in, element_out }) => ({
+          element_in,
+          element_out,
+        })),
+      });
+      if (link !== this.fplLink) return;
+      link.tx = { ...link.tx, claims };
+      link.claims = claims;
+      link.message = { view: "waivers", text: "Saved on FPL" };
+    } catch (error) {
+      if (link !== this.fplLink) return;
+      link.message = { view: "waivers", text: error.message, error: true };
+      // Waivers just closed: the edited list cannot be saved any more
+      reload = error.code === "wrong_mode";
+      if (reload) link.claims = link.tx.claims;
+    }
+    this.updateFplLink({ saving: false });
+    if (reload) this.loadFplTransactions();
+  }
+
+  renderFplWaivers(link) {
+    const { tx } = link;
+    if (tx && link.picker) return this.renderFplPicker(link);
+
+    const mode = tx?.mode;
+    const bar = this.renderFplBar({
+      view: "waivers",
+      dirty: this.areFplClaimsDirty(),
+      resetLabel: "Undo",
+    });
+    const error = link.txError
+      ? this.renderFplError(link.txError, "reload-waivers")
+      : "";
+    if (!tx) {
+      return (error || this.renderFplLoading("Loading transactions...")) + bar;
+    }
+
+    const gw = tx.event ? ` · GW${Number(tx.event)}` : "";
+    if (mode === "waivers") {
+      return `
+        <div class="fpl-view-header">
+          <h3>Waivers${gw}</h3>
+          ${tx.waivers_time ? `<p>Processed ${this.formatFplTime(tx.waivers_time)}</p>` : ""}
+        </div>
+        ${error}
+        <div class="fpl-view-body">
+          <h4>Waiver order</h4>
+          <ol class="fpl-order">
+            ${tx.waiver_order
+              .map(
+                (o) =>
+                  `<li class="${o.me ? "is-me" : ""}">${Number(o.waiver_pick)}. ${this.escapeHtml(o.entry_name)}</li>`
+              )
+              .join("")}
+          </ol>
+          <div class="fpl-view-row">
+            <h4>Your claims</h4>
+            <button class="btn btn-primary" type="button" data-fpl-action="picker-open">New claim</button>
+          </div>
+          ${this.renderFplClaims(link.claims, true)}
+          ${this.renderFplProcessed(tx.processed)}
+        </div>
+        ${bar}
+      `;
+    }
+    if (mode === "free_agency") {
+      return `
+        <div class="fpl-view-header">
+          <h3>Free agency${gw}</h3>
+          <p>Signings are instant until the deadline${
+            tx.deadline ? ` ${this.formatFplTime(tx.deadline)}` : ""
+          }</p>
+        </div>
+        ${error}
+        <div class="fpl-view-body">
+          <button class="btn btn-primary fpl-wide-btn" type="button" data-fpl-action="picker-open">Sign a free agent</button>
+          ${
+            tx.claims.length
+              ? `<h4>Your claims</h4>${this.renderFplClaims(tx.claims, false)}`
+              : ""
+          }
+          ${this.renderFplProcessed(tx.processed)}
+        </div>
+        ${bar}
+      `;
+    }
+    return `
+      <div class="fpl-view-header"><h3>Waivers${gw}</h3></div>
+      ${error}
+      <p class="empty-state">Transfers are closed right now</p>
+      ${bar}
+    `;
+  }
+
+  renderFplClaims(claims, editable) {
+    if (!claims.length) return '<p class="empty-state">No claims yet.</p>';
+    const button = (action, index, label, icon, disabled) =>
+      `<button class="fpl-icon-btn" type="button" data-fpl-action="${action}" data-id="${index}" aria-label="${label}" ${disabled ? "disabled" : ""}>${icon}</button>`;
+    return `
+      <ol class="fpl-claims">
+        ${claims
+          .map(
+            (c, i) => `
+          <li>
+            <span class="fpl-claim-priority">${i + 1}</span>
+            <div class="fpl-claim-players">
+              <div><span class="fpl-claim-in" aria-label="In">+</span>${this.renderFplPlayer(c.player_in)}</div>
+              <div><span class="fpl-claim-out" aria-label="Out">→</span>${this.renderFplPlayer(c.player_out)}</div>
+            </div>
+            ${
+              editable
+                ? `<div class="fpl-claim-actions">
+              ${button("claim-up", i, "Move up", "↑", i === 0)}
+              ${button("claim-down", i, "Move down", "↓", i === claims.length - 1)}
+              ${button("claim-remove", i, "Remove", "×", false)}
+            </div>`
+                : ""
+            }
+          </li>`
+          )
+          .join("")}
+      </ol>`;
+  }
+
+  renderFplProcessed(processed) {
+    if (!processed?.length) return "";
+    return `
+      <h4>This week's waivers</h4>
+      <ol class="fpl-claims">
+        ${processed
+          .map(
+            (c) => `
+          <li>
+            <div class="fpl-claim-players">
+              <div><span class="fpl-claim-in" aria-label="In">+</span>${this.renderFplPlayer(c.player_in)}</div>
+              <div><span class="fpl-claim-out" aria-label="Out">→</span>${this.renderFplPlayer(c.player_out)}</div>
+            </div>
+            <span class="fpl-claim-result ${c.accepted ? "is-accepted" : ""}">${
+              c.accepted ? "Accepted" : "Not accepted"
+            }</span>
+          </li>`
+          )
+          .join("")}
+      </ol>`;
+  }
+
+  // ---- Free agent picker: player in -> player out -> (free agency) confirm
+
+  openFplPicker() {
+    this.updateFplLink({
+      message: null,
+      picker: { pos: "ALL", sort: "form", query: "", shown: 30 },
+    });
+    this.scrollToFplView();
+    if (!this.fplLink.freeAgents && !this.fplLink.faLoading) {
+      this.loadFplFreeAgents();
+    }
+  }
+
+  closeFplPicker() {
+    this.updateFplLink({ picker: null });
+    this.scrollToFplView();
+  }
+
+  backFplPicker() {
+    const { picker } = this.fplLink;
+    picker.error = "";
+    if (picker.playerOut) {
+      picker.playerOut = null;
+      this.renderFplLink();
+    } else {
+      picker.playerIn = null;
+      this.renderFplLink();
+      window.scrollTo(0, picker.scrollY);
+    }
+  }
+
+  filterFplPicker(changes) {
+    Object.assign(this.fplLink.picker, changes, { shown: 30 });
+    this.renderFplLink();
+  }
+
+  // Steps differ a lot in height; keep the top of the new one in sight
+  scrollToFplView() {
+    const card = document.getElementById("fplViewCard");
+    if (card.getBoundingClientRect().top < 0) card.scrollIntoView();
+  }
+
+  async loadFplFreeAgents() {
+    const link = this.fplLink;
+    this.updateFplLink({ faLoading: true, faError: "" });
+    try {
+      const { players } = await this.fplRequest(
+        "free-agents/" + encodeURIComponent(this.leagueId)
+      );
+      link.freeAgents = players;
+    } catch (error) {
+      link.faError = error.message;
+    }
+    link.faLoading = false;
+    if (link === this.fplLink) this.renderFplLink();
+  }
+
+  pickFplPlayerIn(id) {
+    const { picker, freeAgents } = this.fplLink;
+    picker.scrollY = window.scrollY;
+    picker.error = "";
+    picker.playerIn = freeAgents.find((p) => p.element === id);
+    this.renderFplLink();
+    this.scrollToFplView();
+  }
+
+  pickFplPlayerOut(id) {
+    const { picker, tx, claims } = this.fplLink;
+    const playerOut = tx.squad.find((p) => p.element === id);
+    if (tx.mode === "free_agency") {
+      picker.playerOut = playerOut;
+      this.renderFplLink();
+      return;
+    }
+    const claim = {
+      element_in: picker.playerIn.element,
+      element_out: playerOut.element,
+      player_in: picker.playerIn,
+      player_out: playerOut,
+    };
+    this.updateFplLink({ claims: [...claims, claim], picker: null });
+    this.scrollToFplView();
+  }
+
+  async signFplFreeAgent() {
+    const link = this.fplLink;
+    const { picker } = link;
+    if (link.saving) return;
+    picker.error = "";
+    this.updateFplLink({ saving: true });
+    let changed = true;
+    try {
+      const { squad } = await this.fplTeamRequest("free-agent", {
+        element_in: picker.playerIn.element,
+        element_out: picker.playerOut.element,
+      });
+      if (link !== this.fplLink) return;
+      link.tx = { ...link.tx, squad };
+      link.picker = null;
+      link.message = {
+        view: "waivers",
+        text: `Signed ${picker.playerIn.web_name} for ${picker.playerOut.web_name}`,
+      };
+    } catch (error) {
+      if (link !== this.fplLink) return;
+      changed = false;
+      if (error.code === "wrong_mode") {
+        link.picker = null;
+        link.message = { view: "waivers", text: error.message, error: true };
+      } else {
+        picker.error = error.message;
+      }
+      if (error.code === "not_available") {
+        Object.assign(picker, { playerIn: null, playerOut: null });
+        link.freeAgents = null;
+      }
+    }
+    if (changed) {
+      // The signing changed the squad, so lineup edits no longer apply.
+      // The free agents list is refetched when the picker opens again.
+      Object.assign(link, { freeAgents: null, team: null, lineup: null });
+      // Player Data and Transfers show ownership too
+      this.playerDataCache = {};
+      this.transfersData = null;
+      this.transfersDataLoaded = false;
+    }
+    this.updateFplLink({ saving: false });
+    this.scrollToFplView();
+    if (!link.picker) this.loadFplTransactions();
+    else if (!link.freeAgents) this.loadFplFreeAgents();
+    if (changed) this.loadFplTeam();
+  }
+
+  renderFplPicker(link) {
+    const { picker, tx } = link;
+    const isSigning = tx.mode === "free_agency";
+    const error = picker.error
+      ? `<p class="fpl-link-error" role="alert">${this.escapeHtml(picker.error)}</p>`
+      : "";
+    const header = (title) => `
+      <div class="fpl-link-header">
+        <h3>${title}</h3>
+        <button class="btn fpl-link-secondary" type="button" data-fpl-action="picker-close">Cancel</button>
+      </div>`;
+    const back =
+      '<button class="btn fpl-link-secondary" type="button" data-fpl-action="picker-back">Back</button>';
+
+    if (picker.playerOut) {
+      return `
+        ${header("Sign a free agent")}
+        <div class="fpl-view-body">
+          <p class="fpl-confirm-text">Sign <strong>${this.escapeHtml(picker.playerIn.web_name)}</strong> for <strong>${this.escapeHtml(picker.playerOut.web_name)}</strong> now?</p>
+          <p class="fpl-hint">This happens on FPL right away and cannot be undone.</p>
+          ${error}
+          <div class="fpl-confirm-row">
+            ${back}
+            <button class="btn btn-primary" type="button" data-fpl-action="sign">${
+              link.saving ? "Signing..." : "Sign"
+            }</button>
+          </div>
+        </div>`;
+    }
+
+    if (picker.playerIn) {
+      const { playerIn } = picker;
+      const claimed = new Set(
+        isSigning
+          ? []
+          : link.claims
+              .filter((c) => c.element_in === playerIn.element)
+              .map((c) => c.element_out)
+      );
+      return `
+        ${header("Who goes out?")}
+        <div class="fpl-view-body">
+          <div class="fpl-view-row">
+            <div class="fpl-picked"><span class="fpl-claim-in">+</span>${this.renderFplPlayer(playerIn)}</div>
+            ${back}
+          </div>
+          ${error}
+          <div class="fpl-rows">
+            ${tx.squad
+              .filter((p) => p.pos === playerIn.pos)
+              .map(
+                (p) => `
+              <button class="fpl-row" type="button" data-fpl-action="pick-out" data-id="${Number(p.element)}" ${
+                claimed.has(p.element) ? "disabled" : ""
+              }>
+                ${this.renderFplPlayer(p)}
+                ${claimed.has(p.element) ? "<span>Already claimed</span>" : ""}
+              </button>`
+              )
+              .join("")}
+          </div>
+        </div>`;
+    }
+
+    const option = (value, label) =>
+      `<option value="${value}" ${picker.sort === value ? "selected" : ""}>${label}</option>`;
+    return `
+      ${header(isSigning ? "Sign a free agent" : "New claim")}
+      <div class="fpl-view-body">
+        ${error}
+        <div class="fpl-chips">
+          ${["ALL", "GKP", "DEF", "MID", "FWD"]
+            .map(
+              (pos) =>
+                `<button class="filter-chip ${picker.pos === pos ? "active" : ""}" type="button" data-fpl-action="picker-pos" data-pos="${pos}" aria-pressed="${picker.pos === pos}">${pos === "ALL" ? "All" : pos}</button>`
+            )
+            .join("")}
+        </div>
+        <div class="fpl-picker-tools">
+          <input type="search" id="fplPickerSearch" aria-label="Search players" placeholder="Search players" autocomplete="off" autocapitalize="off" spellcheck="false" />
+          <select class="sort-select" id="fplPickerSort" aria-label="Sort by">
+            ${option("form", "Form")}
+            ${option("total_points", "Total points")}
+            ${option("ep_next", "Expected")}
+          </select>
+        </div>
+        <div id="fplPickerResults"></div>
+      </div>`;
+  }
+
+  normalizeName(text) {
+    // Letters that NFD does not split into base + accent
+    const special = { ø: "o", ł: "l", đ: "d", ð: "d", ß: "ss", æ: "ae", ı: "i" };
+    return (text || "")
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[øłđðßæı]/g, (c) => special[c]);
+  }
+
+  // Rendered apart from the search box so typing never loses focus
+  renderFplPickerResults() {
+    const container = document.getElementById("fplPickerResults");
+    if (!container) return;
+    const { picker, freeAgents, faError } = this.fplLink;
+
+    if (!freeAgents) {
+      container.innerHTML = faError
+        ? this.renderFplError(faError, "picker-reload")
+        : this.renderFplLoading("Loading free agents...");
+      return;
+    }
+
+    const query = this.normalizeName(picker.query.trim());
+    const players = freeAgents
+      .filter(
+        (p) =>
+          (picker.pos === "ALL" || p.pos === picker.pos) &&
+          (!query ||
+            this.normalizeName(`${p.web_name} ${p.full_name}`).includes(query))
+      )
+      .sort((a, b) => b[picker.sort] - a[picker.sort]);
+    if (!players.length) {
+      container.innerHTML = '<p class="empty-state">No players found</p>';
+      return;
+    }
+
+    const columns = [
+      ["form", "Form", 1],
+      ["total_points", "Pts", 0],
+      ["ep_next", "EP", 1],
+    ];
+    const statusText = {
+      d: "Doubtful",
+      i: "Injured",
+      s: "Suspended",
+      n: "Not available",
+    };
+    const stat = (key, content) =>
+      `<span class="fpl-stat ${picker.sort === key ? "is-sorted" : ""}">${content}</span>`;
+    container.innerHTML = `
+      <div class="fpl-stats-head">${columns
+        .map(([key, label]) => stat(key, label))
+        .join("")}</div>
+      <div class="fpl-rows">
+        ${players
+          .slice(0, picker.shown)
+          .map(
+            (p) => `
+          <button class="fpl-row" type="button" data-fpl-action="pick-in" data-id="${Number(p.element)}">
+            <span class="fpl-row-main">
+              ${this.renderFplPlayer(p)}
+              ${
+                p.status !== "a"
+                  ? `<span class="fpl-news"><span class="injury-flag">⚠️</span> ${this.escapeHtml(
+                      p.news ||
+                        [
+                          statusText[p.status] || "Unavailable",
+                          p.chance != null ? `${Number(p.chance)}%` : "",
+                        ].join(" ")
+                    )}</span>`
+                  : ""
+              }
+            </span>
+            ${columns
+              .map(([key, , digits]) =>
+                stat(key, (Number(p[key]) || 0).toFixed(digits))
+              )
+              .join("")}
+          </button>`
+          )
+          .join("")}
+      </div>
+      ${
+        players.length > picker.shown
+          ? '<button class="btn fpl-link-secondary fpl-wide-btn" type="button" data-fpl-action="picker-more">Show more</button>'
+          : ""
+      }`;
   }
 
   // ================== UTILITY METHODS ==================

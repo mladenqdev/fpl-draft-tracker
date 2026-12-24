@@ -4,12 +4,13 @@
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import axios from 'axios';
 import rateLimit from 'express-rate-limit';
 import { config } from './config.js';
 import { FPLDraftClient } from './api-client.js';
 import { LeagueDataProcessor } from './data-processor.js';
 import { cache, CACHE_TTL } from './cache.js';
+import { supabaseRest } from './supabase.js';
+import { createFplLinkRouter, fplLinkPublicConfig } from './fpl-link.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -48,6 +49,37 @@ const heavyEndpointLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
   max: 30,
   message: { error: 'Too many requests to this endpoint, please try again later.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: () => isLocalDev,
+});
+
+// The season race loads with every visit to Standings, so it gets its own
+// allowance instead of eating into the heavy endpoints'
+const storyLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  message: { error: 'Too many requests to this endpoint, please try again later.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: () => isLocalDev,
+});
+
+// Each connect attempt spends a one-time FPL login code
+const fplConnectLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  message: { error: 'Too many connect attempts, please try again later.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: () => isLocalDev,
+});
+
+// Writes change a manager's real FPL team
+const fplWriteLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 40,
+  message: { error: 'Too many changes in a short time, please try again later.' },
   standardHeaders: true,
   legacyHeaders: false,
   skip: () => isLocalDev,
@@ -167,30 +199,15 @@ app.get('/api/config', (req, res) => {
     league_id: config.LEAGUE_ID,
     home_league_id: config.LEAGUE_ID,
     vapid_public_key: config.VAPID_PUBLIC_KEY,
-    push_enabled: config.pushConfigured()
+    push_enabled: config.pushConfigured(),
+    fpl_link: fplLinkPublicConfig()
   });
 });
 
 // ============== PUSH SUBSCRIPTIONS (Supabase-backed) ==============
 // The browser posts its PushSubscription here; we persist it (keyed by
 // endpoint) so the Supabase cron/edge function can deliver live-event
-// notifications for the currently selected team. The service role key stays
-// server-side - the browser never talks to Supabase directly.
-async function supabaseRest(pathAndQuery, { method = 'GET', body } = {}) {
-  return axios({
-    url: `${config.SUPABASE_URL}/rest/v1/${pathAndQuery}`,
-    method,
-    data: body,
-    headers: {
-      apikey: config.SUPABASE_SERVICE_ROLE_KEY,
-      Authorization: `Bearer ${config.SUPABASE_SERVICE_ROLE_KEY}`,
-      'Content-Type': 'application/json',
-      Prefer: 'resolution=merge-duplicates,return=minimal'
-    },
-    timeout: 10000
-  });
-}
-
+// notifications for the currently selected team.
 app.post('/api/push/subscribe', express.json(), async (req, res) => {
   if (!config.pushConfigured()) {
     return res.status(503).json({ error: 'Push not configured' });
@@ -234,6 +251,12 @@ app.delete('/api/push/subscribe', express.json(), async (req, res) => {
     res.status(502).json({ error: 'Failed to remove subscription' });
   }
 });
+
+// ============== FPL ACCOUNT LINK ==============
+app.use(
+  '/api/fpl',
+  createFplLinkRouter({ client, connectLimiter: fplConnectLimiter, writeLimiter: fplWriteLimiter })
+);
 
 // Cache stats endpoint (monitoring) - local development only, the key
 // list has no business being public
@@ -295,7 +318,7 @@ app.get('/api/league/:leagueId/monthly', heavyEndpointLimiter, async (req, res) 
 });
 
 // Season story (race chart + records) - fans out to entry histories
-app.get('/api/league/:leagueId/story', heavyEndpointLimiter, async (req, res) => {
+app.get('/api/league/:leagueId/story', storyLimiter, async (req, res) => {
   const validation = validateLeagueId(req.params.leagueId);
   if (!validation.valid) {
     return res.status(400).json({ error: validation.error });
