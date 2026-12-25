@@ -529,11 +529,15 @@ was in the new code, and all of it was addressed the same day:
 
 ## Known gaps at release time
 
-- **The Supabase store path has never run against the real table.** All
-  tests used the local file store. The first production connect is the test.
+- ~~The Supabase store path has never run against the real table.~~ Done on
+  Dec 24: the migration and `FPL_LINK_SECRET` went in, and the first
+  production connect, from a phone in the installed PWA, worked. The FPL
+  login link opened in an in-app browser instead of the phone's real
+  browser; the manager got through with its "open in browser" option.
 - **Login lifetime is unmeasured.** The first real login ended after about 14
   hours. Managers may have to reconnect daily until the cause is known.
-- Never run on a real phone, in Safari, or inside the installed PWA.
+- ~~Never run on a real phone, in Safari, or inside the installed PWA.~~
+  Done on Dec 24 in the installed PWA on a Pixel and on an iPhone 13.
 - A real free agent signing has never been done.
 - Every authenticated `/api/fpl` answer, and some of its error answers, still
   carries `diagnostics`: token claim names and lifetimes (never token
@@ -559,6 +563,11 @@ feature can be turned on afterwards (see the deploy checklist).
 Home league only. In the Live tab a segmented control appears
 (`Live | Pick team | Waivers`, deep links `#live/pick` and `#live/waivers`)
 once a team is selected.
+
+Each card on Pick team shows the player's opponent in the gameweek being
+picked ("TOT (A)", two in a double, "-" in a blank), in the same form as
+the Live tab. The club is already on the jersey. If the fixture list
+cannot be loaded the card falls back to the club's short name.
 
 ## How the link works
 
@@ -660,6 +669,19 @@ stays hidden and its routes answer 503. To turn it on, keep this order:
   from the connect (fixed) or from the last refresh (idle). A keep-alive
   refresh only helps in the idle case, and it cannot run on the server as
   designed, because the stored tokens open only with the browser's key.
+  Second measurement (local dev, Dec 24): connected 11:45 UTC, never
+  refreshed, and the first refresh attempt at 22:22 UTC (10.6 hours later)
+  was refused with "Refresh token does not exist". In between, the same
+  account logged in twice more (production, on two phones). So either a
+  token left unused for some hours is removed, or a new login removes the
+  previous login's token.
+  Third data point (production, Dec 25): a phone connected on Dec 24 in the
+  installed PWA loaded the team the next day after a night unused, and
+  after two later logins of the same account elsewhere. So a refresh does
+  work, a night of idleness does not end a login, and a login on another
+  device does not end it either. That leaves the Dec 24 desktop ending
+  unexplained; something in that desktop browser (the official site open
+  in it, for one) is the remaining suspect, unproven.
 - **Lost refreshes.** Since refresh tokens may be single-use, a refresh
   first checks whether the stored tokens are newer than the ones in hand. A
   refused refresh re-reads the store, waits 800 ms and reads again before
@@ -671,9 +693,13 @@ stays hidden and its routes answer 503. To turn it on, keep this order:
   rotated) still ends the login; nothing on our side can recover that.
 - A real free agent signing (only possible between waiver processing and
   the deadline).
-- The login flow inside the installed iOS PWA: external links open in an
-  in-app browser that does not share Safari's FPL session, so the manager
-  logs in there.
+- ~~The login flow inside the installed iOS PWA.~~ Checked on Dec 24 on an
+  iPhone 13 and a Pixel: both open the FPL links in an in-app browser, not
+  the phone's real one. The connect still works: on the iPhone that view
+  has a Share button that copies the address, on Android the manager opened
+  the page in the real browser from the menu and copied it there. Step 2 of
+  the panel shows the matching hint per platform (user agent check). No
+  confirmed way was found to force the real browser from an installed PWA.
 - Disconnect only deletes our copy; it does not revoke the token at the
   Premier League (unknown whether revoking would also log out the official
   site).

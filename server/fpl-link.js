@@ -639,13 +639,38 @@ function upstreamError(res, what) {
 
 const keysOf = (value) => (value && typeof value === 'object' ? Object.keys(value) : []);
 
+// "EVE (A)" per team id for one gameweek, two entries in a double. Null when
+// the fixture list is unavailable, so the caller can tell that from a blank.
+function opponentLabels(fixtures, teams, event) {
+  if (!Array.isArray(fixtures) || !event) return null;
+  const mine = fixtures
+    .filter((f) => f.event === event)
+    .sort((a, b) => (a.kickoff_time ?? '').localeCompare(b.kickoff_time ?? ''));
+  if (!mine.length) return null;
+  const labels = {};
+  const add = (teamId, opponentId, side) => {
+    const text = `${teams[opponentId]?.short_name ?? '???'} (${side})`;
+    labels[teamId] = labels[teamId] ? `${labels[teamId]}, ${text}` : text;
+  };
+  for (const f of mine) {
+    add(f.team_h, f.team_a, 'H');
+    add(f.team_a, f.team_h, 'A');
+  }
+  return labels;
+}
+
 async function gameContext(client) {
-  const [game, bootstrap, players, teams] = await Promise.all([
+  const [game, bootstrap, players, teams, fixtures] = await Promise.all([
     client.getGameStatus(),
     client.getBootstrapStatic(),
     client.getPlayersMap(),
-    client.getTeamsMap()
+    client.getTeamsMap(),
+    client.getFixtures().catch((e) => {
+      console.error('fpl-link fixtures unavailable:', e.message);
+      return null;
+    })
   ]);
+  const opponents = opponentLabels(fixtures, teams, game.next_event);
   const events = Array.isArray(bootstrap.events) ? bootstrap.events : bootstrap.events?.data ?? [];
   const next = events.find((e) => e.id === game.next_event) || null;
   const describe = (element) => {
@@ -661,6 +686,7 @@ async function gameContext(client) {
     game,
     players,
     describe,
+    opponentOf: (element) => (opponents ? opponents[players[element]?.team] ?? '-' : null),
     event: game.next_event ?? null,
     deadline: next?.deadline_time ?? null,
     waiversTime: next?.waivers_time ?? null,
@@ -675,6 +701,7 @@ function teamPayload(session, rawPicks, ctx, diagnostics) {
     .sort((a, b) => a.position - b.position)
     .map((pick) => ({
       ...ctx.describe(pick.element),
+      opponent_label: ctx.opponentOf(pick.element),
       position: pick.position,
       starting: pick.position <= 11
     }));

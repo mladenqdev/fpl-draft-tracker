@@ -4821,6 +4821,14 @@ class FPLDraftApp {
   renderFplConnectPanel(link) {
     const disabled = link.busy ? "disabled" : "";
     const canPaste = !!navigator.clipboard?.readText;
+    // Installed PWAs open the FPL page in an in-app browser, and each
+    // platform hands out the address differently
+    const ua = navigator.userAgent;
+    const copyHint = /iPhone|iPad|iPod/.test(ua)
+      ? " It opens inside the app: tap Share, then Copy."
+      : /Android/.test(ua)
+        ? " It opens inside the app: open it in your browser from the menu, then copy the address."
+        : "";
     return `
       <div class="fpl-link-header">
         <h3>Connect FPL</h3>
@@ -4836,7 +4844,7 @@ class FPLDraftApp {
         </li>
         <li>
           <h4>Get your code</h4>
-          <p>You're logged in, so FPL goes straight to FPL Draft with a code in the address. Copy the whole address.</p>
+          <p>You're logged in, so FPL goes straight to FPL Draft with a code in the address. Copy the whole address.${copyHint}</p>
           <a class="btn btn-primary" id="fplLinkAuthorize" role="link" target="_blank" rel="noopener" ${
             link.authorizeUrl && !link.busy ? "" : 'aria-disabled="true"'
           }>Get your code</a>
@@ -5157,7 +5165,7 @@ class FPLDraftApp {
         <button class="player-card fpl-pick-card ${state}" type="button" data-fpl-action="tap-player" data-id="${Number(p.element)}" aria-pressed="${isSelected}">
           <span class="jersey">${this.renderFplJersey(p)}</span>
           <span class="player-name-tag">${this.escapeHtml(p.web_name)}</span>
-          <span class="player-points-tag fixture-display">${this.escapeHtml(p.team_short)}</span>
+          <span class="player-points-tag fixture-display">${this.escapeHtml(p.opponent_label ?? p.team_short)}</span>
         </button>`;
     };
     const hint = !targets
