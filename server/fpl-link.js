@@ -639,6 +639,10 @@ function upstreamError(res, what) {
 
 const keysOf = (value) => (value && typeof value === 'object' ? Object.keys(value) : []);
 
+// FPL answers a write with 200 or 201 (201 when it created rows, as for a
+// gameweek's first waiver claim). Each write is read back afterwards anyway.
+const writeAccepted = (res) => res.status >= 200 && res.status < 300;
+
 // "EVE (A)" per team id for one gameweek, two entries in a double. Null when
 // the fixture list is unavailable, so the caller can tell that from a blank.
 function opponentLabels(fixtures, teams, event) {
@@ -795,7 +799,7 @@ async function saveTeam(linkKey, { starting, bench }, client) {
   }));
 
   const saved = await session.request('POST', `/entry/${session.entryId}/my-team`, { picks });
-  if (saved.status !== 200) throw upstreamError(saved, 'save your team');
+  if (!writeAccepted(saved)) throw upstreamError(saved, 'save your team');
 
   // Trust nothing: read the team back and make sure it is the one sent
   const result = (await fetchMyTeam(session)).data.picks;
@@ -961,7 +965,7 @@ async function saveWaivers(linkKey, claims, client) {
   if (res.status === 400) {
     throw new LinkError(400, 'invalid_claims', `FPL refused the claims: ${upstreamDetail(res.data) || 'no reason given'}`);
   }
-  if (res.status !== 200) throw upstreamError(res, 'save your claims');
+  if (!writeAccepted(res)) throw upstreamError(res, 'save your claims');
 
   // Trust nothing: read the list back and make sure it is the one sent
   const check = await session.request('GET', `/draft/entry/${session.entryId}/transactions`);
@@ -1010,7 +1014,7 @@ async function signFreeAgent(linkKey, swap, client) {
         : `FPL refused the signing: ${detail || 'no reason given'}`
     );
   }
-  if (res.status !== 200) throw upstreamError(res, 'sign the player');
+  if (!writeAccepted(res)) throw upstreamError(res, 'sign the player');
 
   // Trust nothing: read the squad back and make sure the swap happened
   const picks = (await fetchMyTeam(session)).data.picks;
