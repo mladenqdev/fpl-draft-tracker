@@ -579,13 +579,13 @@ class FPLDraftApp {
     this.lastLivePoints = {};
 
     // Live tab segments (Pick team / Waivers need a linked FPL account,
-    // AI team does not)
+    // Scout team does not)
     this.currentLiveSubTab = "live";
     this.fplLinkConfig = null;
     this.fplLink = { entryId: null };
     // Replaced on every league load, so async code compares it to spot
     // stale responses
-    this.aiTeam = {};
+    this.scoutTeam = {};
 
     this.init();
   }
@@ -739,11 +739,11 @@ class FPLDraftApp {
         this.refreshLiveData();
         this.loadFplView();
       }
-      if (!document.hidden && this.currentTab === "live") this.loadAiTeam();
+      if (!document.hidden && this.currentTab === "live") this.loadScoutTeam();
     });
 
     this.setupFplLink();
-    this.setupAiTeam();
+    this.setupScoutTeam();
 
     // Legacy data is static, render it once up front
     this.renderLegacy();
@@ -1098,7 +1098,7 @@ class FPLDraftApp {
     if (validTabs.includes(mainTab)) {
       // Applied by initLiveTab, which both paths below lead to
       if (mainTab === "live") {
-        this.currentLiveSubTab = ["pick", "waivers", "ai"].includes(subTab)
+        this.currentLiveSubTab = ["pick", "waivers", "scout"].includes(subTab)
           ? subTab
           : "live";
       }
@@ -1379,7 +1379,7 @@ class FPLDraftApp {
       this.switchStandingsSubTab("season");
     }
     if (!this.isHomeLeague) {
-      // Pick team, Waivers and AI team are home-league only too
+      // Pick team, Waivers and Scout team are home-league only too
       if (this.currentLiveSubTab !== "live") {
         this.currentLiveSubTab = "live";
         if (this.currentTab === "live") {
@@ -1407,7 +1407,7 @@ class FPLDraftApp {
     this.transfersManagerFilter = null;
     this.playerDataCache = {}; // Clear player data cache
     this.playerCardCache = {};
-    this.aiTeam = {};
+    this.scoutTeam = {};
 
     this.showLoading(true);
 
@@ -4637,10 +4637,10 @@ class FPLDraftApp {
     this.loadFplView();
   }
 
-  // The segment on screen: the AI team only needs the home league, Pick team
+  // The segment on screen: the Scout team only needs the home league, Pick team
   // and Waivers also need the FPL link feature
   getLiveView() {
-    if (this.currentLiveSubTab === "ai") return this.isHomeLeague ? "ai" : "live";
+    if (this.currentLiveSubTab === "scout") return this.isHomeLeague ? "scout" : "live";
     return this.fplLink.entryId ? this.currentLiveSubTab : "live";
   }
 
@@ -4648,8 +4648,8 @@ class FPLDraftApp {
   loadFplView() {
     const link = this.fplLink;
     const view = this.getLiveView();
-    if (view === "ai") {
-      this.loadAiTeam();
+    if (view === "scout") {
+      this.loadScoutTeam();
       return;
     }
     if (view === "live" || link.saving) return;
@@ -4892,7 +4892,7 @@ class FPLDraftApp {
     document.getElementById("liveCard").classList.toggle("hidden", view !== "live");
     viewCard.classList.toggle("hidden", !showView);
     linkCard.classList.toggle("hidden", !needsAccount);
-    this.toggleAiTeam(view === "ai");
+    this.toggleScoutTeam(view === "scout");
 
     const restoreFocus = this.captureFplFocus();
     viewCard.innerHTML = !showView
@@ -6101,111 +6101,111 @@ class FPLDraftApp {
       }`;
   }
 
-  // ================== AI TEAM ==================
-  // The best XI of free agents per gameweek (server/ai-team.js). Rendered
+  // ================== SCOUT TEAM ==================
+  // The best XI of free agents per gameweek (server/scout-team.js). Rendered
   // apart from #fplSection because it needs no FPL account.
 
-  setupAiTeam() {
+  setupScoutTeam() {
     const actions = {
       week: (event) => {
-        this.aiTeam.event = event;
-        this.renderAiTeam();
+        this.scoutTeam.event = event;
+        this.renderScoutTeam();
       },
-      player: (id) => this.openAiPlayerCard(id),
-      reload: () => this.loadAiTeam(),
+      player: (id) => this.openScoutPlayerCard(id),
+      reload: () => this.loadScoutTeam(),
     };
-    document.getElementById("aiTeamSection").addEventListener("click", (e) => {
-      const el = e.target.closest("[data-ai-action]");
-      if (el) actions[el.dataset.aiAction](Number(el.dataset.id));
+    document.getElementById("scoutTeamSection").addEventListener("click", (e) => {
+      const el = e.target.closest("[data-scout-action]");
+      if (el) actions[el.dataset.scoutAction](Number(el.dataset.id));
     });
   }
 
-  toggleAiTeam(show) {
-    const section = document.getElementById("aiTeamSection");
+  toggleScoutTeam(show) {
+    const section = document.getElementById("scoutTeamSection");
     const wasShown = !section.classList.contains("hidden");
     section.classList.toggle("hidden", !show);
     if (!show) section.innerHTML = "";
-    else if (!wasShown) this.renderAiTeam();
+    else if (!wasShown) this.renderScoutTeam();
   }
 
-  async loadAiTeam() {
-    const state = this.aiTeam;
-    if (this.getLiveView() !== "ai" || !this.leagueId || state.loading) return;
+  async loadScoutTeam() {
+    const state = this.scoutTeam;
+    if (this.getLiveView() !== "scout" || !this.leagueId || state.loading) return;
     // The next team changes as managers sign players
     if (!state.error && Date.now() - state.loadedAt < 60 * 1000) return;
 
     Object.assign(state, { loading: true, error: "" });
-    this.renderAiTeam();
+    this.renderScoutTeam();
     try {
       const response = await fetch(
-        `/api/league/${encodeURIComponent(this.leagueId)}/ai-team`
+        `/api/league/${encodeURIComponent(this.leagueId)}/scout-team`
       ).catch(() => null);
       const data = await response?.json().catch(() => null);
       if (!response?.ok || !data) {
-        throw new Error(data?.error || "Could not load the AI team");
+        throw new Error(data?.error || "Could not load the Scout team");
       }
       Object.assign(state, { data, loadedAt: Date.now() });
     } catch (error) {
       state.error = error.message;
     }
     state.loading = false;
-    if (state === this.aiTeam) this.renderAiTeam();
+    if (state === this.scoutTeam) this.renderScoutTeam();
   }
 
-  getAiWeek() {
-    const { data, event } = this.aiTeam;
+  getScoutWeek() {
+    const { data, event } = this.scoutTeam;
     const weeks = [data.next, ...data.history].filter(Boolean);
     return weeks.find((w) => w.event === event) ?? weeks[0];
   }
 
-  openAiPlayerCard(id) {
-    const week = this.getAiWeek();
+  openScoutPlayerCard(id) {
+    const week = this.getScoutWeek();
     const player = [...week.xi, ...week.bench].find((p) => p.id === id);
-    const isNext = week === this.aiTeam.data.next;
+    const isNext = week === this.scoutTeam.data.next;
     this.openPlayerCard({
       player: {
         ...player,
         status: player.status ?? "a",
         ep_next: isNext ? player.xp : null,
       },
-      opener: `[data-ai-action="player"][data-id="${id}"]`,
+      opener: `[data-scout-action="player"][data-id="${id}"]`,
     });
   }
 
-  renderAiTeam() {
-    const section = document.getElementById("aiTeamSection");
+  renderScoutTeam() {
+    const section = document.getElementById("scoutTeamSection");
     if (section.classList.contains("hidden")) return;
-    const { data, error, loading } = this.aiTeam;
+    const { data, error, loading } = this.scoutTeam;
 
     const errorHtml = error
       ? `
         <div class="card fpl-link-retry">
           <p class="fpl-link-error" role="alert">${this.escapeHtml(error)}</p>
-          <button class="btn fpl-link-secondary" type="button" data-ai-action="reload">Try again</button>
+          <button class="btn fpl-link-secondary" type="button" data-scout-action="reload">Try again</button>
         </div>`
       : "";
     if (!data) {
       section.innerHTML =
         errorHtml ||
-        `<div class="card">${this.renderFplLoading("Loading the AI team...")}</div>`;
+        `<div class="card">${this.renderFplLoading("Loading the Scout team...")}</div>`;
       return;
     }
 
     const focused = section.contains(document.activeElement)
       ? document.activeElement.dataset
       : null;
-    const chipsScroll = section.querySelector(".ai-weeks")?.scrollLeft ?? 0;
+    const chipsScroll = section.querySelector(".scout-weeks")?.scrollLeft ?? 0;
     section.innerHTML = `
       ${errorHtml}
-      ${data.next ? this.renderAiSoFar(data.next) : ""}
-      ${this.renderAiWeekCard(data)}
-      ${this.renderAiSeason(data)}`;
-    const chips = section.querySelector(".ai-weeks");
+      ${data.next ? this.renderScoutSoFar(data.next) : ""}
+      ${this.renderScoutWeekCard(data)}
+      ${this.renderScoutSeason(data)}`;
+    const chips = section.querySelector(".scout-weeks");
     if (chips) chips.scrollLeft = chipsScroll;
-    if (focused?.aiAction) {
+    if (focused?.scoutAction) {
       section
         .querySelector(
-          `[data-ai-action="${focused.aiAction}"][data-id="${focused.id}"]`
+          `[data-scout-action="${focused.scoutAction}"][data-id="${focused.id}"]`
         )
         ?.focus({ preventScroll: true });
     }
@@ -6216,7 +6216,7 @@ class FPLDraftApp {
     return this.escapeHtml(name.charAt(0).toUpperCase() + name.slice(1));
   }
 
-  renderAiSoFar({ event, xp, managers }) {
+  renderScoutSoFar({ event, xp, managers }) {
     const named = (list) =>
       list
         .map((m) => `${this.getManagerFirstName(m.manager)} (${m.xp.toFixed(1)})`)
@@ -6234,21 +6234,21 @@ class FPLDraftApp {
     return `
       <div class="card">
         <div class="fpl-view-header">
-          <h3>GW${Number(event)} · AI team so far</h3>
+          <h3>GW${Number(event)} · Scout team so far</h3>
           <p>Today's free agents, by expected points</p>
         </div>
-        <p class="ai-verdict"><strong>${xp.toFixed(1)} xP</strong>${comparison}</p>
+        <p class="scout-verdict"><strong>${xp.toFixed(1)} xP</strong>${comparison}</p>
       </div>`;
   }
 
-  renderAiWeekCard(data) {
-    const week = this.getAiWeek();
+  renderScoutWeekCard(data) {
+    const week = this.getScoutWeek();
     if (!week) {
       return `<div class="card"><p class="empty-state">No upcoming gameweek</p></div>`;
     }
     const isNext = week === data.next;
     const chip = (w) => `
-      <button class="filter-chip ${w === week ? "active" : ""}" type="button" data-ai-action="week" data-id="${Number(w.event)}" aria-pressed="${w === week}">${Number(w.event)}${w === data.next ? " · next" : ""}</button>`;
+      <button class="filter-chip ${w === week ? "active" : ""}" type="button" data-scout-action="week" data-id="${Number(w.event)}" aria-pressed="${w === week}">${Number(w.event)}${w === data.next ? " · next" : ""}</button>`;
 
     const subtitle = isNext
       ? week.deadline
@@ -6262,7 +6262,7 @@ class FPLDraftApp {
     const row = (position) => `
       <div class="pitch-row ${position.toLowerCase()}">${week.xi
         .filter((p) => p.position === position)
-        .map((p) => this.renderAiPlayer(p, week, isNext))
+        .map((p) => this.renderScoutPlayer(p, week, isNext))
         .join("")}</div>`;
     const benchLabel = (p, i) => {
       if (isNext) return ["Sub GK", "1st sub", "2nd sub", "3rd sub"][i] ?? "";
@@ -6271,14 +6271,17 @@ class FPLDraftApp {
 
     return `
       <div class="card">
-        <div class="fpl-view-header">
-          <h3>AI team</h3>
-          <p>${subtitle}</p>
+        <div class="scout-head">
+          <div class="fpl-view-header">
+            <h3>Scout team</h3>
+            <p>${subtitle}</p>
+          </div>
+          <div class="scout-weeks" role="group" aria-label="Gameweek">
+            ${[data.next, ...data.history].filter(Boolean).map(chip).join("")}
+          </div>
         </div>
-        <div class="ai-weeks" role="group" aria-label="Gameweek">
-          ${[data.next, ...data.history].filter(Boolean).map(chip).join("")}
-        </div>
-        ${this.renderAiSummary(week, isNext)}
+        <div class="scout-body">
+        <div class="scout-side">${this.renderScoutSummary(week, isNext)}</div>
         <div class="pitch-container">
           <div class="pitch">
             ${["GK", "DEF", "MID", "FWD"].map(row).join("")}
@@ -6289,18 +6292,21 @@ class FPLDraftApp {
               ${week.bench
                 .map(
                   (p, i) =>
-                    `<div class="fpl-bench-slot ${p.subbed_off ? "is-off" : ""}"><span>${benchLabel(p, i)}</span>${this.renderAiPlayer(p, week, isNext)}</div>`
+                    `<div class="fpl-bench-slot ${p.subbed_off ? "is-off" : ""}"><span>${benchLabel(p, i)}</span>${this.renderScoutPlayer(p, week, isNext)}</div>`
                 )
                 .join("")}
             </div>
           </div>
         </div>
-        ${isNext ? "" : this.renderAiManagers(week)}
-        <p class="ai-note">${note}</p>
+        <div class="scout-after">
+          ${isNext ? "" : this.renderScoutManagers(week)}
+          <p class="scout-note">${note}</p>
+        </div>
+        </div>
       </div>`;
   }
 
-  renderAiSummary(week, isNext) {
+  renderScoutSummary(week, isNext) {
     const stat = (value, label, extra = "") => `
       <div>
         <strong>${value}</strong>
@@ -6315,7 +6321,7 @@ class FPLDraftApp {
       FWD: "Attack",
     };
     return `
-      <div class="ai-summary">
+      <div class="scout-summary">
         ${stat(this.escapeHtml(week.formation), "formation")}
         ${
           isNext
@@ -6338,7 +6344,7 @@ class FPLDraftApp {
               )
         }
       </div>
-      <div class="ai-lines">
+      <div class="scout-lines">
         <h4>The XI</h4>
         <div>
           ${week.by_position
@@ -6358,7 +6364,7 @@ class FPLDraftApp {
     return n + ((!teen && ["", "st", "nd", "rd"][n % 10]) || "th");
   }
 
-  renderAiPlayer(player, week, isNext) {
+  renderScoutPlayer(player, week, isNext) {
     const xp = Number(player.xp).toFixed(1);
     let stats;
     if (isNext) {
@@ -6377,10 +6383,10 @@ class FPLDraftApp {
           : "";
       stats = `
         <span class="player-points-tag ${pointsClass}">${Number(player.points)}</span>
-        <span class="ai-player-note">${missedOut ? "Didn't play" : `${xp} xP`}</span>`;
+        <span class="scout-player-note">${missedOut ? "Didn't play" : `${xp} xP`}</span>`;
     }
     return `
-      <button class="player-card fpl-pick-card" type="button" data-ai-action="player" data-id="${Number(player.id)}" aria-haspopup="dialog">
+      <button class="player-card fpl-pick-card" type="button" data-scout-action="player" data-id="${Number(player.id)}" aria-haspopup="dialog">
         <span class="jersey">
           ${this.renderFplJersey({
             code: player.code,
@@ -6394,18 +6400,18 @@ class FPLDraftApp {
       </button>`;
   }
 
-  renderAiManagers({ managers, points, state }) {
+  renderScoutManagers({ managers, points, state }) {
     if (!managers.length) return "";
     const verdict = (m) => {
-      if (m.points === points) return ["", "Level with the AI"];
+      if (m.points === points) return ["", "Level with the Scout"];
       const won = m.points > points;
       if (state === "live") {
-        return won ? ["is-up", "Ahead of the AI"] : ["is-down", "Behind the AI"];
+        return won ? ["is-up", "Ahead of the Scout"] : ["is-down", "Behind the Scout"];
       }
-      return won ? ["is-up", "Beat the AI"] : ["is-down", "Lost to the AI"];
+      return won ? ["is-up", "Beat the Scout"] : ["is-down", "Lost to the Scout"];
     };
     return `
-      <ul class="ai-managers">
+      <ul class="scout-managers">
         ${[...managers]
           .sort((a, b) => b.points - a.points)
           .map((m) => {
@@ -6432,17 +6438,17 @@ class FPLDraftApp {
     return ranges.map(([a, b]) => (a === b ? a : `${a}-${b}`)).join(", ");
   }
 
-  renderAiSeason({ season, history, history_error: failed, stored }) {
+  renderScoutSeason({ season, history, history_error: failed, stored }) {
     if (!season) {
       let text =
         "Results start with the first gameweek whose deadline passes from now on.";
       if (failed) text = "Past results could not be loaded. Try again later.";
-      else if (history.length) text = "Man vs AI starts once this gameweek is finished.";
+      else if (history.length) text = "Man vs Scout starts once this gameweek is finished.";
       else if (!stored) text = "Results are not being saved right now.";
-      return `<p class="ai-quiet">${text}</p>`;
+      return `<p class="scout-quiet">${text}</p>`;
     }
 
-    const { events, ai_points: aiPoints, managers } = season;
+    const { events, scout_points: scoutPoints, managers } = season;
     const rows = [
       ...managers.map((m) => ({
         name: this.getManagerFirstName(m.manager),
@@ -6450,35 +6456,35 @@ class FPLDraftApp {
         record: [m.won, m.lost, ...(m.drawn ? [m.drawn] : [])].join("-"),
         diff: m.diff,
       })),
-      { name: "AI team", points: aiPoints, isAi: true },
+      { name: "Scout team", points: scoutPoints, isScout: true },
     ].sort((a, b) => b.points - a.points);
     const rank = (row) => 1 + rows.filter((r) => r.points > row.points).length;
-    const diffCell = ({ diff, isAi }) => {
-      if (isAi) return "<td>-</td>";
+    const diffCell = ({ diff, isScout }) => {
+      if (isScout) return "<td>-</td>";
       const className = diff > 0 ? "is-up" : diff < 0 ? "is-down" : "";
       return `<td class="${className}">${diff > 0 ? "+" : ""}${diff}</td>`;
     };
     return `
       <div class="card">
         <div class="fpl-view-header">
-          <h3>Man vs AI</h3>
-          <p>Every gameweek you play the AI team: score more than it and you win the week. Points are totals over ${
+          <h3>Man vs Scout</h3>
+          <p>Every gameweek you play the Scout team: score more than it and you win the week. Points are totals over ${
             events.length === 1 ? "gameweek" : "gameweeks"
-          } ${this.formatGameweeks(events)}, <span class="ai-nowrap">W-L</span> counts the weeks, and vs AI is your points minus the AI's.</p>
+          } ${this.formatGameweeks(events)}, <span class="scout-nowrap">W-L</span> counts the weeks, and vs Scout is your points minus the Scout's.</p>
         </div>
-        <table class="ai-table">
+        <table class="scout-table">
           <thead>
-            <tr><th>#</th><th>Manager</th><th>Points</th><th>W-L</th><th>vs AI</th></tr>
+            <tr><th>#</th><th>Manager</th><th>Points</th><th>W-L</th><th>vs Scout</th></tr>
           </thead>
           <tbody>
             ${rows
               .map(
                 (r) => `
-              <tr class="${r.isAi ? "is-ai" : ""}">
+              <tr class="${r.isScout ? "is-scout" : ""}">
                 <td>${rank(r)}</td>
                 <td>${r.name}</td>
                 <td>${Number(r.points)}</td>
-                <td>${r.isAi ? "-" : r.record}</td>
+                <td>${r.isScout ? "-" : r.record}</td>
                 ${diffCell(r)}
               </tr>`
               )

@@ -718,15 +718,15 @@ stays hidden and its routes answer 503. To turn it on, keep this order:
 
 ---
 
-# December 2026: AI team (Live > AI team)
+# December 2026: Scout team (Live > Scout team)
 
 A fourth segment in the Live tab, modelled on pldrafthelper's "Robot's
-team". Every gameweek the AI fields the best XI it can from the players
+team". Every gameweek the Scout fields the best XI it can from the players
 nobody in the league owns, so each manager can see whether the waiver wire
 alone would have beaten them, and who is worth picking up. It needs no
 connected FPL account. Home league only.
 
-- **Picking (`server/ai-team.js`):** from the free agents (unowned, FPL
+- **Picking (`server/scout-team.js`):** from the free agents (unowned, FPL
   status available) it takes the best 2 goalkeepers, 5 defenders, 5
   midfielders and 3 forwards by expected points, then tries every legal
   formation and keeps the XI with the highest total. The bench is the
@@ -739,7 +739,7 @@ connected FPL account. Home league only.
   possible XI from their own squad by the same expected points, not the
   lineup they saved (other managers' lineups are hidden until the deadline).
 - **Freezing:** while the next deadline has not passed, the current squad is
-  saved on every view and by a scheduler (`GET /api/ai-team/snapshot`):
+  saved on every view and by a scheduler (`GET /api/scout-team/snapshot`):
   once an hour normally, every 10 minutes in the last 26 hours before a
   deadline, which is when free agents can actually change hands. The job
   reads the deadline from the saved row itself. After the deadline nothing rewrites that
@@ -747,16 +747,18 @@ connected FPL account. Home league only.
 - **Scoring:** a frozen squad is scored from the gameweek's live data with
   the same autosub code as the managers' teams (`_projectAutosubs`), and
   compared with the managers' gameweek points from their entry history.
-  "Man vs AI" totals only count settled gameweeks.
-- **Storage:** Supabase table `ai_teams` (migration `0003_ai_teams.sql`) in
-  production, the gitignored `.ai-teams.local.json` in local dev
-  (`AI_TEAM_STORE_FILE` overrides the path; tests must set it). Local runs
+  "Man vs Scout" totals only count settled gameweeks.
+- **Storage:** Supabase table `scout_teams` (migrations `0003_ai_teams.sql` and
+  `0004_scout_teams.sql`; it started as the "AI team" and was renamed) in
+  production, the gitignored `.scout-teams.local.json` in local dev
+  (`SCOUT_TEAM_STORE_FILE` overrides the path; tests must set it). Local runs
   never write to Supabase.
 - **History starts with the first deadline after this was deployed.** Earlier
   gameweeks cannot be rebuilt faithfully: FPL does not keep past expected
   points.
 
-**To turn the history on (once):** run `0003_ai_teams.sql` on the mladjosq
+**To turn the history on (once):** run `0003_ai_teams.sql` and then
+`0004_scout_teams.sql` on the mladjosq
 Supabase project, then add the app's production address to `app_config`
 under `app_base_url` (the statement is in the migration's comments). Until
 then the tab works for the next gameweek, but nothing is saved or scored.

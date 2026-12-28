@@ -1,11 +1,11 @@
 /**
- * AI team: every gameweek the best XI that could be fielded from the players
+ * Scout team: every gameweek the best XI that could be fielded from the players
  * nobody in the league owns, by expected points. Before the deadline it is
  * recomputed from the current free agents and saved; at the deadline the last
  * saved squad freezes and is scored like any other team (autosubs in bench
  * order), so the managers can be measured against the waiver wire.
  *
- * Saved squads live in Supabase (`ai_teams`) in production and in a
+ * Saved squads live in Supabase (`scout_teams`) in production and in a
  * gitignored file in local dev.
  */
 import fs from 'fs';
@@ -16,8 +16,8 @@ import { supabaseRest } from './supabase.js';
 
 const isLocalDev = process.env.VERCEL !== '1';
 const DEV_STORE_PATH =
-  process.env.AI_TEAM_STORE_FILE ||
-  path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '.ai-teams.local.json');
+  process.env.SCOUT_TEAM_STORE_FILE ||
+  path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '.scout-teams.local.json');
 
 const SQUAD_SHAPE = { 1: 2, 2: 5, 3: 5, 4: 3 };
 const XI_LIMITS = { 2: [3, 5], 3: [2, 5], 4: [1, 3] };
@@ -48,7 +48,7 @@ const store = {
   async list(leagueId) {
     if (storeKind() === 'supabase') {
       const res = await supabaseRest(
-        `ai_teams?league_id=eq.${leagueId}&select=event,squad,saved_at&order=event.asc`
+        `scout_teams?league_id=eq.${leagueId}&select=event,squad,saved_at&order=event.asc`
       );
       return res.data || [];
     }
@@ -58,7 +58,7 @@ const store = {
 
   async put(leagueId, row) {
     if (storeKind() === 'supabase') {
-      await supabaseRest('ai_teams?on_conflict=league_id,event', {
+      await supabaseRest('scout_teams?on_conflict=league_id,event', {
         method: 'POST',
         body: { league_id: leagueId, ...row }
       });
@@ -112,7 +112,7 @@ export function bestXi(players) {
   return { ...best, bench };
 }
 
-// The squad the AI would hold: the best 2 goalkeepers, 5 defenders, 5
+// The squad the Scout would hold: the best 2 goalkeepers, 5 defenders, 5
 // midfielders and 3 forwards among the free agents
 function pickSquad(freeAgents) {
   const sorted = [...freeAgents].sort(byXp);
@@ -123,7 +123,7 @@ function pickSquad(freeAgents) {
 
 // ============== VIEW ==============
 
-export function createAiTeam({ client, processor }) {
+export function createScoutTeam({ client, processor }) {
   let lastSave = { key: null, at: 0 };
 
   async function context(leagueId) {
@@ -353,7 +353,7 @@ export function createAiTeam({ client, processor }) {
     const season = settled.length
       ? {
           events: settled.map((w) => w.event),
-          ai_points: sum(settled, (w) => w.points),
+          scout_points: sum(settled, (w) => w.points),
           managers: managers.map((m) => {
             const played = settled.map((w) => ({ mine: m.byEvent[w.event] ?? 0, ai: w.points }));
             return {
@@ -376,9 +376,9 @@ export function createAiTeam({ client, processor }) {
     async getView(leagueId) {
       const ctx = await context(leagueId);
       const next = nextTeam(ctx);
-      await save(leagueId, ctx, next).catch((e) => console.error('ai-team could not save:', e.message));
+      await save(leagueId, ctx, next).catch((e) => console.error('scout-team could not save:', e.message));
       const past = await history(leagueId, ctx).catch((e) => {
-        console.error('ai-team history unavailable:', e.message);
+        console.error('scout-team history unavailable:', e.message);
         return { weeks: [], season: null, error: true };
       });
       const { snapshot, ...shown } = next || {};
