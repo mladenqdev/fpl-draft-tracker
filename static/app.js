@@ -711,6 +711,7 @@ class FPLDraftApp {
 
     // Setup player modal
     this.setupPlayerModal();
+    this.setupPlayerCardLinks();
 
     // Live push notifications bell
     this.setupNotifyButton();
@@ -800,6 +801,42 @@ class FPLDraftApp {
     this.playerModalBody.addEventListener("click", (e) => {
       const el = e.target.closest("[data-card-action]");
       if (el) cardActions[el.dataset.cardAction]();
+    });
+  }
+
+  // Marks an element as a way into the player card. `ref` is "id:<Draft
+  // element id>" or "code:<permanent player code>".
+  playerCardAttrs(ref, { code, name, position, team }) {
+    const attr = (value) =>
+      this.escapeHtml(String(value ?? "")).replace(/"/g, "&quot;");
+    return `data-card-ref="${attr(ref)}" data-card-code="${attr(code)}" data-card-name="${attr(name)}" data-card-pos="${attr(position)}" data-card-team="${attr(team)}" role="button" tabindex="0" aria-haspopup="dialog"`;
+  }
+
+  setupPlayerCardLinks() {
+    const open = (el) => {
+      const [kind, value] = el.dataset.cardRef.split(":");
+      const code = Number(el.dataset.cardCode) || null;
+      this.openPlayerCard({
+        player: {
+          id: kind === "id" ? Number(value) : null,
+          code: kind === "code" ? Number(value) : code,
+          web_name: el.dataset.cardName,
+          position: el.dataset.cardPos,
+          team: el.dataset.cardTeam,
+          status: "a",
+        },
+        opener: `[data-card-ref="${el.dataset.cardRef}"]`,
+      });
+    };
+    document.addEventListener("click", (e) => {
+      const el = e.target.closest("[data-card-ref]");
+      if (el) open(el);
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      if (!e.target.matches?.("[data-card-ref]")) return;
+      e.preventDefault();
+      open(e.target);
     });
   }
 
@@ -2099,12 +2136,12 @@ class FPLDraftApp {
               }
             </div>
             <div class="transfer-moves">
-              <span class="transfer-in">⬆ ${this.escapeHtml(
+              <span class="transfer-in" ${this.playerCardAttrs(`id:${t.player_in.id}`, t.player_in)}>⬆ ${this.escapeHtml(
                 t.player_in.name
               )} <span class="transfer-player-meta">${
               t.player_in.position
             } · ${t.player_in.team}</span></span>
-              <span class="transfer-out">⬇ ${this.escapeHtml(
+              <span class="transfer-out" ${this.playerCardAttrs(`id:${t.player_out.id}`, t.player_out)}>⬇ ${this.escapeHtml(
                 t.player_out.name
               )} <span class="transfer-player-meta">${
               t.player_out.position
@@ -3409,8 +3446,12 @@ class FPLDraftApp {
         )}</span>`
       : "";
 
+    const cardAttrs = player.code
+      ? this.playerCardAttrs(`code:${player.code}`, player)
+      : "";
+
     return `
-      <div class="player-ep-row ${epClass}">
+      <div class="player-ep-row ${epClass}" ${cardAttrs}>
         ${rank ? `<span class="ep-rank">${rank}</span>` : ""}
         <div class="ep-player-info">
           <span class="ep-player-name">${this.escapeHtml(
@@ -3548,7 +3589,9 @@ class FPLDraftApp {
         : "";
 
     return `
-      <div class="player-chip ${posClass} ${epClass} ${highlightClass}">
+      <div class="player-chip ${posClass} ${epClass} ${highlightClass}" ${
+        player.id ? this.playerCardAttrs(`id:${player.id}`, player) : ""
+      }>
         <span class="chip-name">${player.name}</span>
         <span class="chip-team">${player.team}</span>
         <span class="chip-ep">${player.ep_next}</span>
@@ -3642,7 +3685,7 @@ class FPLDraftApp {
       .join("");
 
     return `
-      <tr class="${rankClass}">
+      <tr class="${rankClass}" ${this.playerCardAttrs(`id:${player.player_id}`, player)}>
         <td>
           <div class="rank-cell">
             <span class="rank-number">${player.rank}</span>
@@ -5893,7 +5936,7 @@ class FPLDraftApp {
     this.renderPlayerCardHeader(card.player);
     details.innerHTML = this.renderFplLoading("Loading player...");
     try {
-      const data = await this.fetchPlayerCard(card.player.id);
+      const data = await this.fetchPlayerCard(card.player);
       if (card !== this.playerCard) return;
       this.renderPlayerCardHeader(data);
       details.innerHTML = this.renderPlayerCardDetails(data);
@@ -5907,8 +5950,11 @@ class FPLDraftApp {
     }
   }
 
-  fetchPlayerCard(id) {
+  // By Draft element id, or by the permanent code for lists that only have
+  // the main game's ids
+  fetchPlayerCard(player) {
     const cache = this.playerCardCache;
+    const id = player.id != null ? `${Number(player.id)}` : `by-code/${Number(player.code)}`;
     const request = async () => {
       const response = await fetch(`/api/player/${id}/card`).catch(() => null);
       const body = await response?.json().catch(() => null);

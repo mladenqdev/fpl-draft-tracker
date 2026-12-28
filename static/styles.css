@@ -5837,3 +5837,25 @@ button.fpl-picked {
     padding: 10px 20px;
   }
 }
+
+/* Anything that opens the player card */
+[data-card-ref] {
+  cursor: pointer;
+}
+
+[data-card-ref]:focus-visible {
+  outline: 2px solid var(--accent-secondary);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) {
+  .player-ep-row[data-card-ref]:hover,
+  tr[data-card-ref]:hover > td,
+  .player-chip[data-card-ref]:hover {
+    filter: brightness(1.15);
+  }
+
+  .transfer-moves [data-card-ref]:hover {
+    text-decoration: underline;
+  }
+}

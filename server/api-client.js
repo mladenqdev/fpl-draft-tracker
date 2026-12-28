@@ -354,6 +354,7 @@ export class FPLDraftClient {
 
       return {
         id: p.id,
+        code: p.code ?? null,
         name: p.web_name ?? "",
         full_name: `${p.first_name ?? ""} ${p.second_name ?? ""}`.trim(),
         team: teamInfo.short_name ?? "",

@@ -501,6 +501,22 @@ app.get('/api/ai-team/snapshot', async (req, res) => {
   }
 });
 
+app.get('/api/player/by-code/:code/card', playerCardLimiter, async (req, res) => {
+  const code = validatePositiveInt(req.params.code, 1, 100000000, null);
+  if (!code) {
+    return res.status(400).json({ error: 'Invalid player code' });
+  }
+
+  try {
+    const data = await processor.getPlayerCardByCode(code);
+    if (!data) return res.status(404).json({ error: 'Player not found' });
+    res.json(data);
+  } catch (e) {
+    console.error('Error getting player card:', e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
 app.get('/api/player/:elementId/card', playerCardLimiter, async (req, res) => {
   const elementId = validatePositiveInt(req.params.elementId, 1, 100000, null);
   if (!elementId) {

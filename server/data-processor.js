@@ -921,6 +921,7 @@ export class LeagueDataProcessor {
 
       return {
         player_id: playerId,
+        code: playerInfo.code ?? null,
         name: playerInfo.web_name ?? `Player ${playerId}`,
         full_name: `${playerInfo.first_name ?? ""} ${
           playerInfo.second_name ?? ""
@@ -952,6 +953,14 @@ export class LeagueDataProcessor {
   _getPositionName(elementType) {
     const positions = { 1: "GK", 2: "DEF", 3: "MID", 4: "FWD" };
     return positions[elementType] ?? "";
+  }
+
+  // Lists built from the main game carry its element ids, which are not the
+  // Draft ones; the permanent player code is what both share
+  async getPlayerCardByCode(code) {
+    const players = await this.client.getPlayersMap();
+    const match = Object.values(players).find((p) => p.code === code);
+    return match ? this.getPlayerCard(match.id) : null;
   }
 
   // One player's card: next fixtures with difficulty, season numbers from
