@@ -554,6 +554,8 @@ class FPLDraftApp {
     this.transfersDataLoaded = false;
     this.transfersManagerFilter = null;
     this.playerDataCache = {};
+    this.playerCardCache = {}; // element id -> promise of the card data
+    this.playerCard = null;
     this.playerData = null;
     this.playerDataFilter = "available";
     this.playerSortBy = "ep_next";
@@ -778,15 +780,41 @@ class FPLDraftApp {
         this.closePlayerModal();
       });
 
-    // Close on Escape key
     document.addEventListener("keydown", (e) => {
-      if (
-        e.key === "Escape" &&
-        !this.playerModal.classList.contains("hidden")
-      ) {
-        this.closePlayerModal();
-      }
+      if (this.playerModal.classList.contains("hidden")) return;
+      if (e.key === "Escape") this.closePlayerModal();
+      if (e.key === "Tab") this.keepFocusInPlayerModal(e);
     });
+
+    const cardActions = {
+      retry: () => this.loadPlayerCard(),
+      choose: () => this.choosePlayerCard(),
+    };
+    this.playerModalBody.addEventListener("click", (e) => {
+      const el = e.target.closest("[data-card-action]");
+      if (el) cardActions[el.dataset.cardAction]();
+    });
+  }
+
+  keepFocusInPlayerModal(e) {
+    const buttons = [...this.playerModal.querySelectorAll("button")];
+    const first = buttons[0];
+    const last = buttons[buttons.length - 1];
+    const active = document.activeElement;
+    if (!buttons.includes(active) || active === (e.shiftKey ? first : last)) {
+      e.preventDefault();
+      (e.shiftKey ? last : first).focus();
+    }
+  }
+
+  showPlayerModal(html, isCard = false) {
+    this.playerModalBody.innerHTML = html;
+    this.playerModal.classList.toggle("is-card", isCard);
+    this.playerModal.classList.remove("hidden");
+    document.documentElement.classList.add("player-modal-open");
+    this.playerModal
+      .querySelector(".player-modal-content")
+      .focus({ preventScroll: true });
   }
 
   openPlayerModal(playerId) {
@@ -800,12 +828,19 @@ class FPLDraftApp {
     const player = allPlayers.find((p) => p.id === playerId);
     if (!player) return;
 
-    this.playerModalBody.innerHTML = this.renderPlayerModalContent(player);
-    this.playerModal.classList.remove("hidden");
+    this.showPlayerModal(this.renderPlayerModalContent(player));
   }
 
   closePlayerModal() {
     this.playerModal.classList.add("hidden");
+    document.documentElement.classList.remove("player-modal-open");
+    if (!this.playerCard) return;
+    const { id } = this.playerCard.player;
+    this.playerCard = null;
+    // Looked up again because the list may have been re-rendered meanwhile
+    document
+      .querySelector(`[data-fpl-action="player-card"][data-id="${id}"]`)
+      ?.focus({ preventScroll: true });
   }
 
   renderPlayerModalContent(player) {
@@ -1001,6 +1036,7 @@ class FPLDraftApp {
 
     // Listen for back/forward browser navigation
     window.addEventListener("popstate", () => {
+      this.closePlayerModal();
       this.restoreTabFromUrl();
     });
   }
@@ -1327,6 +1363,7 @@ class FPLDraftApp {
     this.transfersDataLoaded = false;
     this.transfersManagerFilter = null;
     this.playerDataCache = {}; // Clear player data cache
+    this.playerCardCache = {};
 
     this.showLoading(true);
 
@@ -4369,7 +4406,9 @@ class FPLDraftApp {
     const projectedClass = player.projected_out ? "projected-out" : "";
 
     return `
-      <div class="player-card ${changeClass} ${projectedClass}" data-player-id="${
+      <div class="player-card ${changeClass} ${projectedClass} ${
+      bonusBadge ? "has-bonus" : ""
+    }" data-player-id="${
       player.id
     }">
         ${availabilityBar}
@@ -4454,7 +4493,7 @@ class FPLDraftApp {
         this.renderFplPickerResults();
       },
       "picker-reload": () => this.loadFplFreeAgents(),
-      "pick-in": (id) => this.pickFplPlayerIn(id),
+      "player-card": (id) => this.openPlayerCard(id),
       "pick-out": (id) => this.pickFplPlayerOut(id),
       sign: () => this.signFplFreeAgent(),
     };
@@ -4481,13 +4520,29 @@ class FPLDraftApp {
     });
   }
 
-  // liveEntryId survives a league switch, so also check it belongs here
   isFplLinkAvailable() {
     return (
       !!this.fplLinkConfig?.enabled &&
       this.isHomeLeague &&
-      !!this.liveEntryId &&
-      !!this.standingsData?.some((e) => e.entry_id === this.liveEntryId)
+      !!this.standingsData?.length
+    );
+  }
+
+  // Pick team and Waivers belong to the FPL account connected on this
+  // device, whichever team the Live view is showing. Until one is connected
+  // the id is only a hint for the server about which team to try first.
+  getFplEntryId() {
+    const ids = this.standingsData.map((e) => e.entry_id);
+    const linked = ids.filter((id) => this.getFplLinkKey(id));
+    const preferred = [
+      Number(localStorage.getItem("fpl_default_team")),
+      this.liveEntryId,
+    ];
+    return (
+      preferred.find((id) => linked.includes(id)) ??
+      linked[0] ??
+      preferred.find((id) => ids.includes(id)) ??
+      ids[0]
     );
   }
 
@@ -4495,10 +4550,11 @@ class FPLDraftApp {
     return localStorage.getItem("fpl_link_" + entryId);
   }
 
-  // Call whenever the selected team or league may have changed. An open
-  // connect panel and unsaved edits survive as long as the team stays the same.
+  // Call whenever the league or the connected account may have changed. An
+  // open connect panel and unsaved edits survive as long as the team stays
+  // the same.
   syncFplLink() {
-    const entryId = this.isFplLinkAvailable() ? this.liveEntryId : null;
+    const entryId = this.isFplLinkAvailable() ? this.getFplEntryId() : null;
     if (this.fplLink.entryId !== entryId) this.fplLink = { entryId };
     this.renderFplLink();
     this.loadFplView();
@@ -4705,10 +4761,6 @@ class FPLDraftApp {
       localStorage.setItem("fpl_link_" + data.entry_id, data.key);
       localStorage.removeItem("fpl_pkce");
       Object.assign(link, { open: false, input: "" });
-      // The FPL login decides the team, not the dropdown
-      if (Number(data.entry_id) !== link.entryId) {
-        link.notice = `Connected ${data.entry_name}. Select that team in the Live view to see it.`;
-      }
     } catch (error) {
       link.error = error.message;
       // The code may still be good when the failure was not about the code
@@ -5584,7 +5636,7 @@ class FPLDraftApp {
         ${header("Who goes out?")}
         <div class="fpl-view-body">
           <div class="fpl-view-row">
-            <div class="fpl-picked"><span class="fpl-claim-in">+</span>${this.renderFplPlayer(playerIn)}</div>
+            <button class="fpl-picked" type="button" data-fpl-action="player-card" data-id="${Number(playerIn.element)}" aria-haspopup="dialog"><span class="fpl-claim-in">+</span>${this.renderFplPlayer(playerIn)}<span class="fpl-picked-more" aria-hidden="true">›</span></button>
             ${back}
           </div>
           ${error}
@@ -5641,6 +5693,22 @@ class FPLDraftApp {
       .replace(/[øłđðßæı]/g, (c) => special[c]);
   }
 
+  getFplNews({ status, news, chance }) {
+    if (news || status === "a") return news || "";
+    const statusText = {
+      d: "Doubtful",
+      i: "Injured",
+      s: "Suspended",
+      n: "Not available",
+    };
+    return [
+      statusText[status] || "Unavailable",
+      chance != null ? `${Number(chance)}%` : "",
+    ]
+      .join(" ")
+      .trim();
+  }
+
   // Rendered apart from the search box so typing never loses focus
   renderFplPickerResults() {
     const container = document.getElementById("fplPickerResults");
@@ -5673,12 +5741,6 @@ class FPLDraftApp {
       ["total_points", "Pts", 0],
       ["ep_next", "EP", 1],
     ];
-    const statusText = {
-      d: "Doubtful",
-      i: "Injured",
-      s: "Suspended",
-      n: "Not available",
-    };
     const stat = (key, content) =>
       `<span class="fpl-stat ${picker.sort === key ? "is-sorted" : ""}">${content}</span>`;
     container.innerHTML = `
@@ -5690,17 +5752,13 @@ class FPLDraftApp {
           .slice(0, picker.shown)
           .map(
             (p) => `
-          <button class="fpl-row" type="button" data-fpl-action="pick-in" data-id="${Number(p.element)}">
+          <button class="fpl-row" type="button" data-fpl-action="player-card" data-id="${Number(p.element)}" aria-haspopup="dialog">
             <span class="fpl-row-main">
               ${this.renderFplPlayer(p)}
               ${
                 p.status !== "a"
                   ? `<span class="fpl-news"><span class="injury-flag">⚠️</span> ${this.escapeHtml(
-                      p.news ||
-                        [
-                          statusText[p.status] || "Unavailable",
-                          p.chance != null ? `${Number(p.chance)}%` : "",
-                        ].join(" ")
+                      this.getFplNews(p)
                     )}</span>`
                   : ""
               }
@@ -5718,6 +5776,219 @@ class FPLDraftApp {
         players.length > picker.shown
           ? '<button class="btn fpl-link-secondary fpl-wide-btn" type="button" data-fpl-action="picker-more">Show more</button>'
           : ""
+      }`;
+  }
+
+  // ---- Player card: opened from the picker, shown in the player modal
+
+  openPlayerCard(id) {
+    const link = this.fplLink;
+    const { picker, freeAgents } = link;
+    const canChoose = !picker.playerIn;
+    const row = canChoose
+      ? freeAgents.find((p) => p.element === id)
+      : picker.playerIn;
+    this.playerCard = {
+      link,
+      picker,
+      // Same field names as the server's card, so the header renders at once
+      player: {
+        ...row,
+        id,
+        position: row.pos === "GKP" ? "GK" : row.pos,
+        team: row.team_short,
+        chance_of_playing: row.chance,
+      },
+    };
+    this.showPlayerModal(
+      `
+      <div id="playerCardHeader"></div>
+      <div id="playerCardDetails" class="player-card-details"></div>
+      ${
+        canChoose
+          ? `<div class="player-card-footer">
+              <button class="btn btn-primary" type="button" data-card-action="choose">Choose ${this.escapeHtml(row.web_name)}</button>
+            </div>`
+          : ""
+      }`,
+      true
+    );
+    this.loadPlayerCard();
+  }
+
+  choosePlayerCard() {
+    const { link, picker, player } = this.playerCard;
+    this.closePlayerModal();
+    // The account or the picker may have been reset behind the open card
+    if (link === this.fplLink && picker === link.picker) {
+      this.pickFplPlayerIn(player.id);
+    }
+  }
+
+  async loadPlayerCard() {
+    const card = this.playerCard;
+    const details = document.getElementById("playerCardDetails");
+    this.renderPlayerCardHeader(card.player);
+    details.innerHTML = this.renderFplLoading("Loading player...");
+    try {
+      const data = await this.fetchPlayerCard(card.player.id);
+      if (card !== this.playerCard) return;
+      this.renderPlayerCardHeader(data);
+      details.innerHTML = this.renderPlayerCardDetails(data);
+    } catch (error) {
+      if (card !== this.playerCard) return;
+      details.innerHTML = `
+        <div class="fpl-link-retry">
+          <p class="fpl-link-error" role="alert">${this.escapeHtml(error.message)}</p>
+          <button class="btn fpl-link-secondary" type="button" data-card-action="retry">Try again</button>
+        </div>`;
+    }
+  }
+
+  fetchPlayerCard(id) {
+    const cache = this.playerCardCache;
+    const request = async () => {
+      const response = await fetch(`/api/player/${id}/card`).catch(() => null);
+      const body = await response?.json().catch(() => null);
+      if (!response?.ok || !body) {
+        throw new Error(body?.error || "Could not load this player");
+      }
+      return body;
+    };
+    cache[id] ??= request().catch((error) => {
+      delete cache[id];
+      throw error;
+    });
+    return cache[id];
+  }
+
+  renderPlayerCardHeader(player) {
+    const news = this.getFplNews({
+      status: player.status,
+      news: player.news,
+      chance: player.chance_of_playing,
+    });
+    const rating = (label, value) => `
+      <div>
+        <span class="modal-stat-label">${label}</span>
+        <span class="modal-stat-value">${
+          value == null ? "-" : Number(value).toFixed(1)
+        }</span>
+      </div>`;
+    document.getElementById("playerCardHeader").innerHTML = `
+      <div class="modal-player-header">
+        <div class="modal-player-jersey">${this.renderFplJersey({
+          team_short: player.team,
+          pos: player.position,
+        })}</div>
+        <div class="modal-player-info">
+          <h3>${this.escapeHtml(player.full_name || player.web_name)}</h3>
+          <div class="modal-player-meta">${this.escapeHtml(player.position)} · ${this.escapeHtml(
+            player.team_name || player.team
+          )}</div>
+        </div>
+        <div class="player-card-ratings">
+          ${rating("Form", player.form)}
+          ${rating("EP", player.ep_next)}
+        </div>
+      </div>
+      ${news ? `<div class="modal-player-news">${this.escapeHtml(news)}</div>` : ""}`;
+  }
+
+  renderPlayerCardDetails({ position, fixtures, season, recent }) {
+    const { per_game: perGame } = season;
+    const tile = (label, value, note = "") => `
+      <div class="modal-stat-item">
+        <span class="modal-stat-label">${label}</span>
+        <span class="modal-stat-value">${value}</span>
+        ${note ? `<span class="player-card-note">${note}</span>` : ""}
+      </div>`;
+    const rate = (label, key, digits) =>
+      tile(
+        label,
+        Number(perGame[key]).toFixed(digits),
+        `${Number(season[key]).toFixed(digits === 2 ? 2 : 0)} total`
+      );
+    const row = (tiles) => `<div class="player-card-stats">${tiles.join("")}</div>`;
+
+    const minutes = tile(
+      "Minutes",
+      Number(season.minutes_per_game),
+      `${Number(season.minutes)} total`
+    );
+    const points = rate("Points", "points", 1);
+    const defcon = rate("Defcon", "defcon", 1);
+    const xgi = rate("xGI", "xgi", 2);
+    const attack = [rate("xG", "xg", 2), rate("xA", "xa", 2), xgi];
+    const perGameRows = {
+      GK: [[minutes, points, rate("Saves", "saves", 1), rate("xGC", "xgc", 2)]],
+      DEF: [[minutes, points, defcon, xgi]],
+      MID: [[minutes, points, defcon], attack],
+      FWD: [[minutes, points], attack],
+    }[position];
+
+    const starts = tile(
+      "Starts",
+      `${Number(season.starts)} / ${Number(season.team_games)}`
+    );
+    const cleanSheets = tile("Clean sheets", Number(season.clean_sheets));
+    const goalsAndAssists = [
+      tile("Goals", Number(season.goals)),
+      tile("Assists", Number(season.assists)),
+    ];
+    const seasonRow = {
+      GK: [starts, cleanSheets],
+      DEF: [
+        starts,
+        cleanSheets,
+        tile(
+          `Defcon ${Number(season.defcon_target)}+`,
+          `${Number(season.defcon_hits)} / ${Number(season.appearances)}`
+        ),
+      ],
+      MID: [starts, ...goalsAndAssists],
+      FWD: [starts, ...goalsAndAssists],
+    }[position];
+
+    const fixtureChips = fixtures.map(
+      (f) => `
+        <li class="${this.getDifficultyClass(f.difficulty)}">
+          <span>GW${Number(f.event)}</span>
+          ${this.escapeHtml(f.opponent)} (${f.is_home ? "H" : "A"})
+        </li>`
+    );
+    const matches = recent.map((m) => {
+      const played = m.minutes > 0;
+      return `
+        <li class="${played ? "" : "is-unplayed"}">
+          <span>GW${Number(m.event)}</span>
+          <span>${this.escapeHtml(m.detail)}</span>
+          <span>${played ? `${Number(m.minutes)}'` : "Did not play"}</span>
+          <strong>${played ? `${Number(m.points)} ${m.points === 1 ? "pt" : "pts"}` : "-"}</strong>
+        </li>`;
+    });
+    const none = (text) => `<p class="player-card-none">${text}</p>`;
+
+    return `
+      <h4>Next fixtures</h4>
+      ${
+        fixtureChips.length
+          ? `<ol class="player-card-fixtures">${fixtureChips.join("")}</ol>`
+          : none("No fixtures scheduled")
+      }
+      <h4>Per game played</h4>
+      ${
+        season.appearances
+          ? perGameRows.map(row).join("")
+          : none("Has not played this season")
+      }
+      <h4>Season</h4>
+      ${row(seasonRow)}
+      <h4>Last ${matches.length > 1 ? `${matches.length} matches` : "match"}</h4>
+      ${
+        matches.length
+          ? `<ol class="player-card-matches">${matches.join("")}</ol>`
+          : none("No matches yet")
       }`;
   }
 

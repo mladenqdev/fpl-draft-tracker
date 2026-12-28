@@ -24,14 +24,27 @@ const app = express();
 const isLocalDev = process.env.VERCEL !== '1';
 
 // General API rate limiter - 100 requests per 15 minutes per IP.
-// The live endpoint is exempt (it polls every 30s) and has its own limiter.
+// The live endpoint is exempt (it polls every 30s) and has its own limiter,
+// and so are player cards (one request per player looked at).
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
   max: 100,
   message: { error: 'Too many requests, please try again later.' },
   standardHeaders: true,
   legacyHeaders: false,
-  skip: (req) => isLocalDev || req.originalUrl.includes('/live/'),
+  skip: (req) =>
+    isLocalDev ||
+    req.originalUrl.includes('/live/') ||
+    req.originalUrl.startsWith('/api/player/'),
+});
+
+const playerCardLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 150,
+  message: { error: 'Too many player cards opened, please try again later.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: () => isLocalDev,
 });
 
 // Generous limiter for the polled live endpoint (30s polling = 30/15min per viewer)
@@ -458,6 +471,22 @@ app.get('/api/players/in-form', async (req, res) => {
     res.json(data);
   } catch (e) {
     console.error('Error getting in-form players:', e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.get('/api/player/:elementId/card', playerCardLimiter, async (req, res) => {
+  const elementId = validatePositiveInt(req.params.elementId, 1, 100000, null);
+  if (!elementId) {
+    return res.status(400).json({ error: 'Invalid player id' });
+  }
+
+  try {
+    const data = await processor.getPlayerCard(elementId);
+    if (!data) return res.status(404).json({ error: 'Player not found' });
+    res.json(data);
+  } catch (e) {
+    console.error('Error getting player card:', e.message);
     res.status(500).json({ error: e.message });
   }
 });

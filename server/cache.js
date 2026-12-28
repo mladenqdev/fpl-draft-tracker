@@ -26,6 +26,7 @@ const CACHE_TTL = {
   
   // Player data
   PLAYER_DATA: 10800,     // 3 hours - player data with stats (updated weekly)
+  ELEMENT_SUMMARY: 900,   // 15 minutes - one player's match log + upcoming fixtures
   
   // Entry data
   ENTRY_HISTORY: 3600,    // 1 hour - per-GW points history for an entry

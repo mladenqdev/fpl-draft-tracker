@@ -1031,10 +1031,11 @@ async function getFreeAgents(leagueId, client) {
   if (String(leagueId) !== String(config.LEAGUE_ID)) {
     throw new LinkError(400, 'bad_request', 'Free agents are only listed for the home league.');
   }
-  const [status, bootstrap, teams] = await Promise.all([
+  const [status, bootstrap, teams, epByCode] = await Promise.all([
     client.getElementStatus(parseInt(leagueId, 10)),
     client.getBootstrapStatic(),
-    client.getTeamsMap()
+    client.getTeamsMap(),
+    client.getEpNextByCode().catch(() => ({}))
   ]);
   const free = new Set(
     (status.element_status || []).filter((s) => !s.owner && s.status === 'a').map((s) => s.element)
@@ -1049,7 +1050,7 @@ async function getFreeAgents(leagueId, client) {
       team_short: teams[p.team]?.short_name || null,
       total_points: p.total_points ?? 0,
       form: parseFloat(p.form) || 0,
-      ep_next: parseFloat(p.ep_next) || 0,
+      ep_next: epByCode[p.code] ?? 0,
       status: p.status || 'a',
       news: p.news || '',
       chance: p.chance_of_playing_next_round ?? null

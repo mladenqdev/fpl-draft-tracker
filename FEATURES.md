@@ -562,7 +562,13 @@ feature can be turned on afterwards (see the deploy checklist).
 
 Home league only. In the Live tab a segmented control appears
 (`Live | Pick team | Waivers`, deep links `#live/pick` and `#live/waivers`)
-once a team is selected.
+as soon as the league has loaded.
+
+Pick team and Waivers belong to the FPL account connected on that device,
+not to the team shown in the Live dropdown: `getFplEntryId()` picks the
+league entry that has a stored link key (`fpl_link_<entry>`). The dropdown
+only drives the Live segment. Before a connect, the starred or selected
+team is merely the server's first guess when it looks for the login's team.
 
 Each card on Pick team shows the player's opponent in the gameweek being
 picked ("TOT (A)", two in a double, "-" in a blank), in the same form as
@@ -610,7 +616,8 @@ gets its own link (own key, own token chain).
 
 Every write is validated before it is sent (formation from
 `bootstrap-static` `settings.squad`, like-for-like swaps, squad membership)
-and **read back afterwards** with a separate GET: if FPL answers 200 but the
+and **read back afterwards** with a separate GET: if FPL accepts the write
+(200, or 201 when it created rows, seen on a gameweek's first claim) but the
 team, claim list or squad does not match what was sent, the route fails
 loudly instead of reporting success. Mode is `waivers` until
 `game.waivers_processed` turns true, then `free_agency` until the deadline;
@@ -703,6 +710,40 @@ stays hidden and its routes answer 503. To turn it on, keep this order:
 - Disconnect only deletes our copy; it does not revoke the token at the
   Premier League (unknown whether revoking would also log out the official
   site).
+
+---
+
+# December 2026: player card in the waiver picker
+
+Tapping a player in the Waivers picker opens a card instead of choosing
+them straight away; "Choose <name>" in the card continues the claim. The
+chosen incoming player opens the same card without the button.
+
+- **Card content:** next 5 fixtures coloured by difficulty, numbers per
+  game played (minutes, points, and by position xG / xA / xGI, defensive
+  contributions, saves, xGC), season starts out of team games, how often a
+  defender reached the 10 defensive contributions that score, and the last
+  5 matches with minutes and points.
+- **Data:** `GET /api/player/:elementId/card` (`getPlayerCard` in
+  data-processor), built from the Draft API's `element-summary/{id}`
+  (match log and fixtures with difficulty, 15 minute cache). Per game means
+  per appearance. The route has its own rate limit (150 / 15 min) and does
+  not count against the global one.
+- **EP:** the Draft API leaves `ep_next` empty, so the card and the picker's
+  EP column take it from the main game, matched by the permanent player
+  `code` (`getEpNextByCode`). Before this the picker showed 0.0 for everyone.
+- **Frontend:** the card reuses the Live tab's `#playerModal`
+  (`.player-modal.is-card`). That modal now locks page scroll, keeps focus
+  inside, closes on browser back and blocks pull-to-refresh while open, for
+  the Live tab as well. Cards are cached in memory per session
+  (`playerCardCache`, cleared in `loadLeague`).
+- Not checked by touch on a real phone: the scroll lock and the
+  pull-to-refresh guard. The free agency "Sign" path from the card uses the
+  same code as waivers but was not exercised.
+
+Also in this change: on Live pitch cards the bonus badge and the AUTO / OUT
+badges are drawn above the availability bar, and AUTO / OUT move to the top
+left when the card has a bonus badge.
 
 ---
 

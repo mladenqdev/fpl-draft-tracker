@@ -295,6 +295,29 @@ export class FPLDraftClient {
     );
   }
 
+  async getElementSummary(elementId) {
+    return cache.wrap(
+      `element-summary:${elementId}`,
+      async () => {
+        return this._get(`${this.baseUrl}/element-summary/${elementId}`);
+      },
+      CACHE_TTL.ELEMENT_SUMMARY,
+      { staleTtl: CACHE_TTL.STALE_FALLBACK }
+    );
+  }
+
+  // The Draft API leaves ep_next empty, so it comes from the main game. The
+  // permanent player `code` is the one id both APIs share.
+  async getEpNextByCode() {
+    const fplData = await this.getFplBootstrap();
+    const byCode = {};
+    for (const p of fplData.elements ?? []) {
+      const ep = parseFloat(p.ep_next);
+      if (Number.isFinite(ep)) byCode[p.code] = ep;
+    }
+    return byCode;
+  }
+
   async getExpectedPointsMap() {
     const fplData = await this.getFplBootstrap();
     const elements = fplData.elements ?? [];

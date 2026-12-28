@@ -954,6 +954,119 @@ export class LeagueDataProcessor {
     return positions[elementType] ?? "";
   }
 
+  // One player's card: next fixtures with difficulty, season numbers from
+  // the match log and the last few matches. Draft element ids.
+  async getPlayerCard(elementId) {
+    const [players, teamsMap] = await Promise.all([
+      this.client.getPlayersMap(),
+      this.client.getTeamsMap(),
+    ]);
+    const info = players[elementId];
+    if (!info) return null;
+
+    const [summary, epByCode] = await Promise.all([
+      this.client.getElementSummary(elementId),
+      this.client.getEpNextByCode().catch((e) => {
+        console.error("Error fetching FPL expected points:", e.message);
+        return {};
+      }),
+    ]);
+
+    const fixtures = (summary.fixtures ?? [])
+      .filter((f) => f.event && !f.started && !f.finished)
+      .sort((a, b) => (a.kickoff_time ?? "").localeCompare(b.kickoff_time ?? ""))
+      .slice(0, 5)
+      .map((f) => ({
+        event: f.event,
+        opponent: teamsMap[f.opponent]?.short_name ?? "???",
+        is_home: !!f.is_home,
+        difficulty: f.difficulty ?? 3,
+      }));
+
+    // The match log has a row per team fixture, played in or not
+    const log = [...(summary.history ?? [])].sort((a, b) => a.event - b.event || a.id - b.id);
+    const played = log.filter((m) => (m.minutes ?? 0) > 0);
+    const sum = (key) => log.reduce((total, m) => total + (parseFloat(m[key]) || 0), 0);
+    const round = (value, digits = 2) => {
+      const factor = 10 ** digits;
+      return Math.round(value * factor) / factor;
+    };
+    const minutes = sum("minutes");
+    const totals = {
+      goals: sum("goals_scored"),
+      assists: sum("assists"),
+      clean_sheets: sum("clean_sheets"),
+      saves: sum("saves"),
+      bonus: sum("bonus"),
+      points: sum("total_points"),
+      xg: sum("expected_goals"),
+      xa: sum("expected_assists"),
+      xgi: sum("expected_goal_involvements"),
+      xgc: sum("expected_goals_conceded"),
+      defcon: sum("defensive_contribution"),
+    };
+    const rated = ["xg", "xa", "xgi", "xgc", "defcon", "saves", "points"];
+    const perGame = {};
+    const per90 = {};
+    for (const key of rated) {
+      perGame[key] = played.length ? round(totals[key] / played.length) : 0;
+      per90[key] = minutes ? round((totals[key] / minutes) * 90) : 0;
+    }
+    // Defensive contributions score 2 points from 10 in a match for
+    // defenders and from 12 for midfielders and forwards
+    const defconTarget = { 2: 10, 3: 12, 4: 12 }[info.element_type] ?? null;
+
+    return {
+      id: info.id,
+      web_name: info.web_name ?? "",
+      full_name: `${info.first_name ?? ""} ${info.second_name ?? ""}`.trim(),
+      position: this._getPositionName(info.element_type),
+      team: teamsMap[info.team]?.short_name ?? "",
+      team_name: teamsMap[info.team]?.name ?? "",
+      status: info.status ?? "a",
+      news: info.news ?? "",
+      chance_of_playing: info.chance_of_playing_next_round ?? null,
+      form: parseFloat(info.form) || 0,
+      ep_next: epByCode[info.code] ?? null,
+      fixtures,
+      season: {
+        team_games: log.length,
+        appearances: played.length,
+        starts: sum("starts"),
+        minutes,
+        minutes_per_game: played.length ? Math.round(minutes / played.length) : 0,
+        goals: totals.goals,
+        assists: totals.assists,
+        clean_sheets: totals.clean_sheets,
+        saves: totals.saves,
+        bonus: totals.bonus,
+        points: totals.points,
+        xg: round(totals.xg),
+        xa: round(totals.xa),
+        xgi: round(totals.xgi),
+        xgc: round(totals.xgc),
+        defcon: totals.defcon,
+        defcon_target: defconTarget,
+        defcon_hits: defconTarget
+          ? played.filter((m) => (m.defensive_contribution ?? 0) >= defconTarget).length
+          : null,
+        per_game: perGame,
+        per_90: per90,
+      },
+      recent: log
+        .slice(-5)
+        .reverse()
+        .map((m) => ({
+          event: m.event,
+          detail: m.detail ?? "",
+          minutes: m.minutes ?? 0,
+          points: m.total_points ?? 0,
+          goals: m.goals_scored ?? 0,
+          assists: m.assists ?? 0,
+        })),
+    };
+  }
+
   async getFixtureDifficulty(numGws = 3) {
     const currentGw = await this.client.getCurrentGameweek();
     const teamsMap = await this.client.getTeamsMap();

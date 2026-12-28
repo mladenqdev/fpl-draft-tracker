@@ -410,8 +410,8 @@
       <!-- Player Stats Modal -->
       <div id="playerModal" class="player-modal hidden">
         <div class="player-modal-backdrop"></div>
-        <div class="player-modal-content">
-          <button class="player-modal-close">&times;</button>
+        <div class="player-modal-content" role="dialog" aria-modal="true" aria-label="Player details" tabindex="-1">
+          <button class="player-modal-close" type="button" aria-label="Close">&times;</button>
           <div id="playerModalBody"></div>
         </div>
       </div>
@@ -466,6 +466,10 @@
       if (standalone) {
         PullToRefresh.init({
           mainElement: "body",
+          // The page stays at the top while a player modal scrolls over it
+          shouldPullToRefresh: () =>
+            !window.scrollY &&
+            !document.documentElement.classList.contains("player-modal-open"),
           onRefresh() {
             window.location.reload();
           },
