@@ -1018,6 +1018,7 @@ export class LeagueDataProcessor {
 
     return {
       id: info.id,
+      code: info.code ?? null,
       web_name: info.web_name ?? "",
       full_name: `${info.first_name ?? ""} ${info.second_name ?? ""}`.trim(),
       position: this._getPositionName(info.element_type),
@@ -1468,6 +1469,7 @@ export class LeagueDataProcessor {
         team_name: teamInfo.name ?? "",
         team_id: playerInfo.team,
         team_color: TEAM_COLORS[teamInfo.short_name] ?? "#666666",
+        code: playerInfo.code ?? null,
         position: this._getPositionName(playerInfo.element_type ?? 0),
         element_type: playerInfo.element_type ?? 0,
         slot: position,

@@ -11,6 +11,7 @@ import { LeagueDataProcessor } from './data-processor.js';
 import { cache, CACHE_TTL } from './cache.js';
 import { supabaseRest } from './supabase.js';
 import { createFplLinkRouter, fplLinkPublicConfig } from './fpl-link.js';
+import { createAiTeam } from './ai-team.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -185,6 +186,7 @@ function validatePositiveInt(value, min, max, defaultVal) {
 // Initialize client and processor
 const client = new FPLDraftClient();
 const processor = new LeagueDataProcessor(client);
+const aiTeam = createAiTeam({ client, processor });
 
 // Serve static files
 app.use('/static', express.static(path.join(rootDir, 'static')));
@@ -471,6 +473,30 @@ app.get('/api/players/in-form', async (req, res) => {
     res.json(data);
   } catch (e) {
     console.error('Error getting in-form players:', e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Home league only: the saved squads behind it are kept for one league
+app.get('/api/league/:leagueId/ai-team', async (req, res) => {
+  if (String(req.params.leagueId) !== String(config.LEAGUE_ID)) {
+    return res.status(400).json({ error: 'The AI team is only kept for the home league.' });
+  }
+  try {
+    res.json(await aiTeam.getView(parseInt(config.LEAGUE_ID, 10)));
+  } catch (e) {
+    console.error('Error getting AI team:', e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Called by the scheduler (Supabase pg_cron) so the squad saved before a
+// deadline is recent even when nobody opened the tab
+app.get('/api/ai-team/snapshot', async (req, res) => {
+  try {
+    res.json(await aiTeam.saveSnapshot(parseInt(config.LEAGUE_ID, 10)));
+  } catch (e) {
+    console.error('Error saving AI team:', e.message);
     res.status(500).json({ error: e.message });
   }
 });

@@ -664,7 +664,7 @@ function opponentLabels(fixtures, teams, event) {
 }
 
 async function gameContext(client) {
-  const [game, bootstrap, players, teams, fixtures] = await Promise.all([
+  const [game, bootstrap, players, teams, fixtures, epByCode] = await Promise.all([
     client.getGameStatus(),
     client.getBootstrapStatic(),
     client.getPlayersMap(),
@@ -672,7 +672,8 @@ async function gameContext(client) {
     client.getFixtures().catch((e) => {
       console.error('fpl-link fixtures unavailable:', e.message);
       return null;
-    })
+    }),
+    client.getEpNextByCode().catch(() => ({}))
   ]);
   const opponents = opponentLabels(fixtures, teams, game.next_event);
   const events = Array.isArray(bootstrap.events) ? bootstrap.events : bootstrap.events?.data ?? [];
@@ -681,6 +682,7 @@ async function gameContext(client) {
     const player = players[element];
     return {
       element,
+      code: player?.code ?? null,
       web_name: player?.web_name || `#${element}`,
       pos: POSITION_SHORT[player?.element_type] || null,
       team_short: teams[player?.team]?.short_name || null
@@ -691,6 +693,7 @@ async function gameContext(client) {
     players,
     describe,
     opponentOf: (element) => (opponents ? opponents[players[element]?.team] ?? '-' : null),
+    epOf: (element) => epByCode[players[element]?.code] ?? null,
     event: game.next_event ?? null,
     deadline: next?.deadline_time ?? null,
     waiversTime: next?.waivers_time ?? null,
@@ -706,6 +709,7 @@ function teamPayload(session, rawPicks, ctx, diagnostics) {
     .map((pick) => ({
       ...ctx.describe(pick.element),
       opponent_label: ctx.opponentOf(pick.element),
+      ep_next: ctx.epOf(pick.element),
       position: pick.position,
       starting: pick.position <= 11
     }));
@@ -1044,6 +1048,7 @@ async function getFreeAgents(leagueId, client) {
     .filter((p) => free.has(p.id) && p.status !== 'u')
     .map((p) => ({
       element: p.id,
+      code: p.code ?? null,
       web_name: p.web_name || '',
       full_name: `${p.first_name || ''} ${p.second_name || ''}`.trim(),
       pos: POSITION_SHORT[p.element_type] || null,

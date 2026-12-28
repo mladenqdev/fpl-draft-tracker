@@ -2818,14 +2818,17 @@ body {
 /* Pitch Score Badge */
 .pitch-score-badge {
   position: absolute;
-  top: 10px;
-  right: 10px;
+  top: 20px;
+  right: 20px;
   display: flex;
   align-items: center;
   gap: 8px;
-  background: rgba(0, 0, 0, 0.6);
-  padding: 6px 12px;
-  border-radius: 20px;
+  background: #0b1424;
+  padding: 6px 14px;
+  border-radius: 12px;
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.14),
+    0 3px 8px rgba(0, 0, 0, 0.3);
   z-index: 10;
 }
 
@@ -2837,54 +2840,94 @@ body {
 
 .pitch-formation {
   font-size: 12px;
-  color: var(--text-secondary);
+  color: #c3ccd9;
   padding-left: 8px;
   border-left: 1px solid rgba(255, 255, 255, 0.2);
 }
 
-/* Pitch View */
+/* Pitch View: every tile part is sized from these, bench included */
 .pitch-container {
+  --tile: 80px;
+  --tile-photo: 78px;
+  --tile-name: 12px;
+  --tile-number: 13px;
+  --tile-note: 11px;
+  --tile-ring: 3px;
+  --badge-overhang: -8px;
+  --touchline: 10px;
+  --gk-row: 142px;
+  --pitch-top: 26px;
+  max-width: 760px;
+  margin: 0 auto;
   padding: 12px;
 }
 
 .pitch {
-  background: linear-gradient(180deg, #2d8a4e 0%, #1e6b3a 50%, #2d8a4e 100%);
-  border-radius: 12px;
-  padding: 16px 8px;
+  background:
+    radial-gradient(
+      ellipse at 50% 45%,
+      transparent 45%,
+      rgba(3, 20, 12, 0.42) 100%
+    ),
+    repeating-linear-gradient(180deg, #2f8a4e 0 10%, #277a43 10% 20%);
+  border-radius: 14px;
+  padding: var(--pitch-top) 14px 36px;
   position: relative;
   overflow: hidden;
 }
 
-.pitch::before {
-  content: "";
-  position: absolute;
-  top: 50%;
-  left: 10%;
-  right: 10%;
-  height: 1px;
-  background: rgba(255, 255, 255, 0.3);
-}
-
+/* Solid white lines under one opacity, so crossings do not show up brighter */
+.pitch::before,
 .pitch::after {
   content: "";
   position: absolute;
-  top: 50%;
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+/* Touchline, corner arcs, halfway line, centre circle, penalty arc */
+.pitch::before {
+  --corner: transparent 10px, #fff 10.4px 11.2px, transparent 11.6px;
+  inset: var(--touchline);
+  border: 1px solid #fff;
+  border-radius: 3px;
+  background:
+    radial-gradient(circle at 0 0, var(--corner)) 0 0 / 14px 14px,
+    radial-gradient(circle at 100% 0, var(--corner)) 100% 0 / 14px 14px,
+    radial-gradient(circle at 0 100%, var(--corner)) 0 100% / 14px 14px,
+    radial-gradient(circle at 100% 100%, var(--corner)) 100% 100% / 14px 14px,
+    linear-gradient(#fff, #fff) 50% 50% / 100% 1px,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120'%3E%3Ccircle cx='60' cy='60' r='59' fill='none' stroke='%23fff' stroke-width='1.2'/%3E%3Ccircle cx='60' cy='60' r='3' fill='%23fff'/%3E%3C/svg%3E")
+      50% 50% / 120px 120px,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 72 16'%3E%3Cpath d='M1 0a42 42 0 0 0 70 0' fill='none' stroke='%23fff' stroke-width='1.2'/%3E%3C/svg%3E")
+      50% calc(var(--pitch-top) + var(--gk-row) - var(--touchline)) / 72px 16px;
+  background-repeat: no-repeat;
+}
+
+/* Penalty area with the six-yard box inside. It ends right under the
+   goalkeeper row, whose height is fixed for that reason. */
+.pitch::after {
+  top: var(--touchline);
   left: 50%;
-  transform: translate(-50%, -50%);
-  width: 80px;
-  height: 80px;
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  border-radius: 50%;
+  width: 46%;
+  height: calc(var(--pitch-top) + var(--gk-row) - var(--touchline) + 1px);
+  transform: translateX(-50%);
+  border: 1px solid #fff;
+  border-top: none;
+  background:
+    linear-gradient(#fff, #fff) 25% 0 / 1px 34%,
+    linear-gradient(#fff, #fff) 75% 0 / 1px 34%,
+    linear-gradient(#fff, #fff) 50% 34% / 50% 1px;
+  background-repeat: no-repeat;
 }
 
 .pitch-row {
   display: flex;
   justify-content: space-evenly;
-  gap: 6px;
-  margin-bottom: 10px;
+  gap: 4px;
+  margin-bottom: 14px;
   position: relative;
   z-index: 1;
-  padding: 0 20px;
 }
 
 .pitch-row:last-child {
@@ -2892,7 +2935,7 @@ body {
 }
 
 .pitch-row.gk {
-  margin-bottom: 14px;
+  min-height: var(--gk-row);
 }
 
 /* Player Card on Pitch */
@@ -2900,7 +2943,9 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  width: 70px;
+  align-self: flex-start;
+  gap: 3px;
+  width: var(--tile);
   transition: transform 0.2s;
   position: relative;
   cursor: pointer;
@@ -2929,19 +2974,19 @@ body {
 }
 
 .jersey {
-  width: 70px;
-  height: 70px;
+  width: 100%;
+  height: var(--tile-photo);
   position: relative;
-  background: linear-gradient(
-    to bottom,
-    rgba(40, 40, 50, 0.3) 0%,
-    rgba(40, 40, 50, 0.6) 100%
-  );
-  border-radius: 4px 4px 0 0;
+  background: linear-gradient(180deg, #55657f 0%, #243149 100%);
+  border-radius: 10px;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.24),
+    0 3px 7px rgba(0, 0, 0, 0.35);
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 6px 4px 2px 4px;
+  /* the name pill covers the bottom edge */
+  padding: 7px 5px 12px;
   box-sizing: border-box;
 }
 
@@ -2950,6 +2995,47 @@ body {
   width: 100%;
   height: 100%;
   object-fit: contain;
+}
+
+.player-photo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+}
+
+/* The jersey waits behind the photo and takes over if the photo is missing */
+.player-photo ~ .jersey-img,
+.player-photo ~ .jersey-fallback,
+.player-photo ~ svg {
+  display: none !important;
+}
+
+/* A head and shoulders photo runs down behind the name pill */
+.jersey:has(> .player-photo) {
+  padding: 5px 1px 1px;
+  align-items: flex-end;
+}
+
+.jersey > .player-photo {
+  border-radius: 0 0 9px 9px;
+}
+
+.fpl-player-jersey .player-photo {
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.modal-player-jersey .player-photo {
+  object-fit: cover;
+  object-position: top center;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.modal-player-jersey:has(> .player-photo) {
+  width: 60px;
+  height: 60px;
 }
 
 .jersey-fallback {
@@ -2963,50 +3049,60 @@ body {
 }
 
 .player-name-tag {
-  background: #fff;
-  color: #333;
-  padding: 3px 0;
-  font-size: 10px;
+  position: relative;
+  width: 100%;
+  margin-top: -12px;
+  padding: 0 4px;
+  background: #0b1424;
+  color: #fff;
+  font-size: var(--tile-name);
   font-weight: 600;
+  line-height: 1.6;
   text-align: center;
-  width: 70px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  border-radius: 0;
-  box-sizing: border-box;
+  border-radius: 7px;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.3);
 }
 
-.player-points-tag {
-  background: var(--accent-primary);
-  color: #fff;
-  padding: 3px 0;
-  font-size: 10px;
+/* The number: white when final, green while it can still change */
+.player-points-tag,
+.fpl-pick-ep {
+  min-width: 46%;
+  padding: 0 7px;
+  background: #f0f4f8;
+  color: #0b1424;
+  font-size: var(--tile-number);
   font-weight: 700;
-  width: 70px;
-  min-height: 18px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 0 0 4px 4px;
-  box-sizing: border-box;
+  line-height: 1.45;
+  text-align: center;
+  white-space: nowrap;
+  border-radius: 6px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
 }
 
-.player-points-tag.has-points {
+.player-points-tag.has-points,
+.fpl-pick-ep {
   background: var(--accent-secondary);
-  color: #000;
 }
 
-.player-points-tag.finished {
-  background: #6b7280;
-  color: #fff;
-}
-
-.player-points-tag.fixture-display {
-  background: rgba(55, 55, 70, 0.9);
-  color: rgba(255, 255, 255, 0.9);
+/* The tint keeps pitch lines from running through the small text */
+.player-points-tag.fixture-display,
+.ai-player-note {
+  min-width: 0;
+  max-width: 100%;
+  padding: 0 5px;
+  background: rgba(6, 26, 17, 0.62);
+  color: #e8eef4;
+  font-size: var(--tile-note);
   font-weight: 500;
-  letter-spacing: 0.3px;
+  line-height: 1.5;
+  text-align: center;
+  white-space: normal;
+  text-wrap: balance;
+  border-radius: 6px;
+  box-shadow: none;
 }
 
 /* Availability bar - colored bar at top of card based on chance of playing */
@@ -3015,7 +3111,7 @@ body {
   top: 0;
   left: 50%;
   transform: translateX(-50%);
-  width: 50px;
+  width: calc(100% - 20px);
   height: 4px;
   border-radius: 0 0 3px 3px;
   z-index: 10;
@@ -3044,8 +3140,8 @@ body {
 /* Bonus badge - positioned on right edge of card */
 .bonus-badge {
   position: absolute;
-  top: 2%;
-  right: -7px;
+  top: 2px;
+  right: var(--badge-overhang);
   transform: translateY(-50%);
   background: linear-gradient(135deg, #fbbf24, #f59e0b);
   color: #000;
@@ -3066,9 +3162,9 @@ body {
 
 /* Event indicators */
 .player-events {
-  display: flex;
-  gap: 2px;
-  margin-top: 2px;
+  font-size: var(--tile-note);
+  line-height: 1.3;
+  text-align: center;
 }
 
 /* Bench Section */
@@ -3079,19 +3175,31 @@ body {
   border-radius: 8px;
 }
 
+.pitch-container .bench-section {
+  padding: 14px 12px;
+  background: linear-gradient(180deg, #151f33 0%, var(--bg-secondary) 100%);
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+}
+
 .bench-title {
   font-size: 11px;
+  font-weight: 600;
   text-transform: uppercase;
   color: var(--text-secondary);
   letter-spacing: 1px;
-  margin-bottom: 10px;
+  margin-bottom: 14px;
   text-align: center;
+}
+
+.bench-section .player-name-tag {
+  background: #22304a;
 }
 
 .bench-players {
   display: flex;
   justify-content: center;
-  gap: 8px;
+  gap: 16px;
 }
 
 /* Responsive */
@@ -3775,11 +3883,15 @@ body {
     padding: 12px 16px;
   }
 
+  /* Stacked, to stay clear of the goalkeeper and the penalty area */
   .pitch-score-badge {
-    top: 8px;
-    right: 8px;
-    padding: 4px 10px;
-    gap: 6px;
+    top: 14px;
+    right: 14px;
+    flex-direction: column;
+    gap: 0;
+    padding: 4px 9px;
+    border-radius: 10px;
+    line-height: 1.3;
   }
 
   .pitch-points {
@@ -3788,66 +3900,65 @@ body {
 
   .pitch-formation {
     font-size: 10px;
-    padding-left: 6px;
+    padding-left: 0;
+    border-left: none;
   }
 
   .pitch-container {
+    --tile: clamp(50px, 15vw, 60px);
+    --tile-photo: 58px;
+    --tile-name: 9px;
+    --tile-number: 10px;
+    --tile-note: 8px;
+    --badge-overhang: -5px;
+    --touchline: 7px;
+    --gk-row: 104px;
+    --pitch-top: 18px;
     padding: 8px;
   }
 
   .pitch {
-    padding: 12px 4px;
+    padding: var(--pitch-top) 4px 26px;
+  }
+
+  .pitch::before {
+    background-size:
+      14px 14px,
+      14px 14px,
+      14px 14px,
+      14px 14px,
+      100% 1px,
+      88px 88px,
+      54px 12px;
   }
 
   .pitch-row {
-    gap: 3px;
-    margin-bottom: 8px;
-    padding: 0 10px;
-  }
-
-  .pitch-row.gk {
+    gap: 2px;
     margin-bottom: 10px;
   }
 
   .player-card {
-    width: 55px;
+    gap: 2px;
   }
 
   .jersey {
-    width: 55px;
-    height: 55px;
-    padding: 4px 3px 2px 3px;
+    padding: 6px 4px 10px;
   }
 
   .player-name-tag {
-    font-size: 8px;
-    padding: 2px 0;
-    width: 55px;
+    margin-top: -10px;
+    padding: 0 2px;
   }
 
-  .player-points-tag {
-    font-size: 8px;
-    padding: 2px 0;
-    width: 55px;
-    min-height: 16px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-
-  .player-points-tag.fixture-display {
-    font-size: 7px;
+  .player-points-tag.fixture-display,
+  .ai-player-note {
+    padding: 0 4px;
   }
 
   .bonus-badge {
     font-size: 8px;
     padding: 2px 4px;
-    right: -6px;
     min-width: 16px;
-  }
-
-  .player-events {
-    font-size: 8px;
   }
 
   .bench-section {
@@ -3855,9 +3966,26 @@ body {
     margin-top: 10px;
   }
 
+  .pitch-container .bench-section {
+    padding: 12px 8px;
+  }
+
   .bench-players {
-    gap: 6px;
-    flex-wrap: wrap;
+    gap: 10px;
+  }
+}
+
+@media (max-width: 360px) {
+  .pitch-container {
+    --tile-photo: 52px;
+    --tile-name: 8px;
+    --tile-ring: 2px;
+    --badge-overhang: -3px;
+    --gk-row: 97px;
+  }
+
+  .player-name-tag {
+    padding: 0 1px;
   }
 }
 
@@ -4699,7 +4827,7 @@ body {
 .out-badge {
   position: absolute;
   top: -6px;
-  right: -10px;
+  right: var(--badge-overhang);
   padding: 2px 5px;
   border-radius: 6px;
   font-size: 8px;
@@ -4723,11 +4851,13 @@ body {
 .player-card.has-bonus .auto-badge,
 .player-card.has-bonus .out-badge {
   right: auto;
-  left: -10px;
+  left: var(--badge-overhang);
 }
 
+/* Mostly darkened: with opacity alone the pitch lines cross the name */
 .player-card.projected-out {
-  opacity: 0.45;
+  opacity: 0.8;
+  filter: saturate(0.5) brightness(0.75);
 }
 
 /* Cash column (monthly payouts + season total) */
@@ -4884,6 +5014,7 @@ body.choosing-league .league-selector {
   min-height: 40px;
 }
 
+.ai-team .btn,
 #fplSection .btn {
   display: inline-flex;
   align-items: center;
@@ -4900,6 +5031,7 @@ body.choosing-league .league-selector {
   pointer-events: none;
 }
 
+.ai-team .fpl-link-secondary,
 #fplSection .fpl-link-secondary,
 .is-card .fpl-link-secondary {
   background: var(--bg-secondary);
@@ -5172,26 +5304,41 @@ body.choosing-league .league-selector {
 }
 
 .fpl-pick-card {
-  padding: 0;
+  padding: 0 0 2px;
   border: none;
-  border-radius: 4px;
+  border-radius: 10px;
   background: none;
   font-family: inherit;
   transition:
     transform 0.2s,
-    opacity 0.2s;
+    opacity 0.2s,
+    filter 0.2s;
+}
+
+.fpl-pick-ep small,
+.fpl-formation-badge .pitch-points small {
+  margin-left: 2px;
+  font-size: 0.7em;
+  font-weight: 600;
+  opacity: 0.75;
+}
+
+.fpl-pick-card.is-selected,
+.fpl-pick-card.is-target {
+  background: rgba(11, 20, 36, 0.6);
 }
 
 .fpl-pick-card.is-selected {
-  box-shadow: 0 0 0 3px var(--accent-gold);
+  box-shadow: 0 0 0 var(--tile-ring) var(--accent-gold);
 }
 
 .fpl-pick-card.is-target {
-  box-shadow: 0 0 0 3px var(--accent-secondary);
+  box-shadow: 0 0 0 var(--tile-ring) var(--accent-secondary);
 }
 
 .fpl-pick-card.is-dimmed {
-  opacity: 0.35;
+  opacity: 0.7;
+  filter: saturate(0.4) brightness(0.7);
 }
 
 .fpl-bench-slot {
@@ -5450,4 +5597,243 @@ button.fpl-picked {
 .fpl-view-body > .fpl-hint {
   margin-top: 0;
   text-align: left;
+}
+
+/* AI team (Live tab segment) */
+.ai-team > .card {
+  margin-bottom: 16px;
+}
+
+.ai-verdict {
+  padding: 12px 16px;
+  font-size: 14px;
+}
+
+.ai-verdict strong {
+  color: var(--accent-secondary);
+}
+
+.ai-weeks {
+  display: flex;
+  gap: 8px;
+  padding: 12px 16px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.ai-weeks::-webkit-scrollbar {
+  display: none;
+}
+
+.ai-weeks .filter-chip {
+  flex-shrink: 0;
+  min-width: 48px;
+  min-height: 40px;
+  border-radius: 20px;
+}
+
+.ai-summary {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr 1fr;
+  gap: 8px;
+  padding: 4px 16px 16px;
+  text-align: center;
+}
+
+.ai-summary > div {
+  display: flex;
+  flex-direction: column;
+}
+
+.ai-summary strong {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 40px;
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.ai-summary > div:nth-child(2) strong {
+  color: var(--accent-secondary);
+  font-size: 34px;
+  font-weight: 700;
+}
+
+.ai-summary span,
+.ai-summary small {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.ai-summary span::first-letter {
+  text-transform: uppercase;
+}
+
+.ai-summary small {
+  color: var(--text-primary);
+}
+
+.ai-lines {
+  padding: 12px 16px 4px;
+  border-top: 1px solid var(--border-color);
+}
+
+.ai-lines h4 {
+  margin-bottom: 4px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ai-lines > div {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 24px;
+}
+
+.ai-lines p {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.ai-team .player-points-tag.finished {
+  background: #64748b;
+  color: #fff;
+}
+
+.ai-team .fpl-bench-slot {
+  font-size: 11px;
+}
+
+.ai-team .fpl-bench-slot.is-off .jersey {
+  opacity: 0.5;
+}
+
+.ai-managers {
+  padding: 0 16px 8px;
+  font-size: 14px;
+  list-style: none;
+}
+
+.ai-managers li {
+  display: grid;
+  grid-template-columns: 1fr 40px 120px;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.ai-managers strong,
+.ai-managers li > span:last-child {
+  text-align: right;
+}
+
+.ai-team .is-up {
+  color: var(--success);
+}
+
+.ai-team .is-down {
+  color: var(--danger);
+}
+
+.ai-note {
+  padding: 4px 16px 16px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.ai-nowrap {
+  white-space: nowrap;
+}
+
+.ai-quiet {
+  padding: 0 16px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  text-align: center;
+}
+
+.ai-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-table th,
+.ai-table td {
+  padding: 10px 6px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.ai-table th {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.ai-table tbody tr {
+  border-top: 1px solid var(--border-color);
+}
+
+.ai-table th:first-child,
+.ai-table td:first-child {
+  width: 34px;
+  padding-left: 16px;
+  color: var(--text-secondary);
+  text-align: left;
+}
+
+.ai-table th:nth-child(2),
+.ai-table td:nth-child(2) {
+  /* Takes what the number columns leave and cuts a long name */
+  width: 100%;
+  max-width: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+}
+
+.ai-table th:last-child,
+.ai-table td:last-child {
+  padding-right: 16px;
+}
+
+.ai-table .is-up,
+.ai-table .is-down {
+  font-weight: 600;
+}
+
+.ai-table .is-ai {
+  background: rgba(0, 255, 135, 0.08);
+}
+
+.ai-table .is-ai td:nth-child(2) {
+  color: var(--accent-secondary);
+  font-weight: 600;
+}
+
+@media (min-width: 769px) {
+  .ai-summary {
+    max-width: 560px;
+    margin: 0 auto;
+  }
+
+  .ai-lines > div {
+    grid-template-columns: repeat(4, 1fr);
+  }
+
+  .ai-managers li {
+    grid-template-columns: 140px 40px 120px;
+  }
+
+  .ai-table th,
+  .ai-table td {
+    padding: 10px 20px;
+  }
 }

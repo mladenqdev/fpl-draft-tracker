@@ -54,3 +54,6 @@ htmlcov/
 
 # Connect FPL local dev store (encrypted tokens + dev secret)
 .fpl-link.local.json*
+
+# AI team local dev store (saved squads per gameweek)
+.ai-teams.local.json*

@@ -575,6 +575,11 @@ picked ("TOT (A)", two in a double, "-" in a blank), in the same form as
 the Live tab. The club is already on the jersey. If the fixture list
 cannot be loaded the card falls back to the club's short name.
 
+Each card also shows the player's expected points for that gameweek (FPL's
+own `ep_next` from the main game, matched by player `code`), and the badge
+on the pitch shows the starting XI's total next to the formation. The total
+follows unsaved swaps, so a swap shows at once whether it raises it.
+
 ## How the link works
 
 Unofficial: it rides the Premier League's own OAuth login as the official
@@ -713,6 +718,53 @@ stays hidden and its routes answer 503. To turn it on, keep this order:
 
 ---
 
+# December 2026: AI team (Live > AI team)
+
+A fourth segment in the Live tab, modelled on pldrafthelper's "Robot's
+team". Every gameweek the AI fields the best XI it can from the players
+nobody in the league owns, so each manager can see whether the waiver wire
+alone would have beaten them, and who is worth picking up. It needs no
+connected FPL account. Home league only.
+
+- **Picking (`server/ai-team.js`):** from the free agents (unowned, FPL
+  status available) it takes the best 2 goalkeepers, 5 defenders, 5
+  midfielders and 3 forwards by expected points, then tries every legal
+  formation and keeps the XI with the highest total. The bench is the
+  goalkeeper first, then by expected points. Ties go to season points, then
+  id, so the same pool always gives the same team.
+- **Expected points** are FPL's own `ep_next` (matched by player `code`),
+  not a model of ours. The reference site uses its own model and adds a
+  "bench cover" estimate from play probabilities; neither exists here.
+- **Managers' numbers before the deadline** are each manager's best
+  possible XI from their own squad by the same expected points, not the
+  lineup they saved (other managers' lineups are hidden until the deadline).
+- **Freezing:** while the next deadline has not passed, the current squad is
+  saved on every view and by a scheduler (`GET /api/ai-team/snapshot`):
+  once an hour normally, every 10 minutes in the last 26 hours before a
+  deadline, which is when free agents can actually change hands. The job
+  reads the deadline from the saved row itself. After the deadline nothing rewrites that
+  row, so the last save is the team that gets scored.
+- **Scoring:** a frozen squad is scored from the gameweek's live data with
+  the same autosub code as the managers' teams (`_projectAutosubs`), and
+  compared with the managers' gameweek points from their entry history.
+  "Man vs AI" totals only count settled gameweeks.
+- **Storage:** Supabase table `ai_teams` (migration `0003_ai_teams.sql`) in
+  production, the gitignored `.ai-teams.local.json` in local dev
+  (`AI_TEAM_STORE_FILE` overrides the path; tests must set it). Local runs
+  never write to Supabase.
+- **History starts with the first deadline after this was deployed.** Earlier
+  gameweeks cannot be rebuilt faithfully: FPL does not keep past expected
+  points.
+
+**To turn the history on (once):** run `0003_ai_teams.sql` on the mladjosq
+Supabase project, then add the app's production address to `app_config`
+under `app_base_url` (the statement is in the migration's comments). Until
+then the tab works for the next gameweek, but nothing is saved or scored.
+Without the scheduler row the squad is still saved whenever someone opens
+the tab before a deadline, only less reliably close to it.
+
+---
+
 # December 2026: player card in the waiver picker
 
 Tapping a player in the Waivers picker opens a card instead of choosing
@@ -740,6 +792,17 @@ chosen incoming player opens the same card without the button.
 - Not checked by touch on a real phone: the scroll lock and the
   pull-to-refresh guard. The free agency "Sign" path from the card uses the
   same code as waivers but was not exercised.
+
+**Player photos (Dec 28).** Live, Pick team, the waiver lists, the player
+card and the Live modal show the player's photo, loaded straight from the
+Premier League's image server by the permanent player `code`
+(`resources.premierleague.com/premierleague25/photos/players/110x140/{code}.png`,
+`40x40` in lists; `renderPlayerPhoto`). The club jersey stays in the markup
+behind the photo and takes over when a photo is missing; codes that failed
+are remembered for the session so the Live refresh does not ask again. The
+service worker leaves that host alone. A pitch of 15 photos is about 1.5 MB
+on first load. If the Premier League moves the path, every photo falls back
+to the jersey at once. Expected points are labelled xP everywhere.
 
 Also in this change: on Live pitch cards the bonus badge and the AUTO / OUT
 badges are drawn above the availability bar, and AUTO / OUT move to the top

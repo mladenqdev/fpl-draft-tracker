@@ -2,7 +2,7 @@
  * Service Worker for FPL Draft Tracker PWA
  */
 
-const CACHE_NAME = 'fpl-draft-v11';
+const CACHE_NAME = 'fpl-draft-v12';
 const STATIC_ASSETS = [
   '/',
   '/static/styles.css',
@@ -41,6 +41,10 @@ self.addEventListener('activate', (event) => {
 // Fetch - network first for API, cache first for static
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
+
+  // Player photos come straight from the Premier League's image server;
+  // the browser's own cache handles them
+  if (url.hostname === 'resources.premierleague.com') return;
 
   // API requests - network only (we want fresh data)
   if (url.pathname.startsWith('/api/')) {

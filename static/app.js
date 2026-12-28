@@ -555,6 +555,7 @@ class FPLDraftApp {
     this.transfersManagerFilter = null;
     this.playerDataCache = {};
     this.playerCardCache = {}; // element id -> promise of the card data
+    this.missingPlayerPhotos = new Set(); // player codes with no photo
     this.playerCard = null;
     this.playerData = null;
     this.playerDataFilter = "available";
@@ -577,10 +578,14 @@ class FPLDraftApp {
     this.livePollIsInterval = false;
     this.lastLivePoints = {};
 
-    // Live tab segments (Pick team / Waivers need a linked FPL account)
+    // Live tab segments (Pick team / Waivers need a linked FPL account,
+    // AI team does not)
     this.currentLiveSubTab = "live";
     this.fplLinkConfig = null;
     this.fplLink = { entryId: null };
+    // Replaced on every league load, so async code compares it to spot
+    // stale responses
+    this.aiTeam = {};
 
     this.init();
   }
@@ -733,9 +738,11 @@ class FPLDraftApp {
         this.refreshLiveData();
         this.loadFplView();
       }
+      if (!document.hidden && this.currentTab === "live") this.loadAiTeam();
     });
 
     this.setupFplLink();
+    this.setupAiTeam();
 
     // Legacy data is static, render it once up front
     this.renderLegacy();
@@ -835,21 +842,20 @@ class FPLDraftApp {
     this.playerModal.classList.add("hidden");
     document.documentElement.classList.remove("player-modal-open");
     if (!this.playerCard) return;
-    const { id } = this.playerCard.player;
+    const { opener } = this.playerCard;
     this.playerCard = null;
     // Looked up again because the list may have been re-rendered meanwhile
-    document
-      .querySelector(`[data-fpl-action="player-card"][data-id="${id}"]`)
-      ?.focus({ preventScroll: true });
+    document.querySelector(opener)?.focus({ preventScroll: true });
   }
 
   renderPlayerModalContent(player) {
     const jerseyPath = this.getJerseyPath(player.team, player.position);
     const jerseyHtml = jerseyPath
-      ? `<img src="${jerseyPath}" alt="${player.team}" onerror="this.style.display='none';this.nextElementSibling.style.display='block';"><div class="jersey-fallback" style="display:none;">${this.renderFallbackJersey(
+      ? `<img src="${jerseyPath}" alt="${player.team}" class="jersey-img" onerror="this.style.display='none';this.nextElementSibling.style.display='block';"><div class="jersey-fallback" style="display:none;">${this.renderFallbackJersey(
           player.team_color
         )}</div>`
       : this.renderFallbackJersey(player.team_color);
+    const photoHtml = this.renderPlayerPhoto(player.code, jerseyHtml);
 
     const matchStatus = player.fixture_finished
       ? "FT"
@@ -999,7 +1005,7 @@ class FPLDraftApp {
 
     return `
       <div class="modal-player-header">
-        <div class="modal-player-jersey">${jerseyHtml}</div>
+        <div class="modal-player-jersey">${photoHtml}</div>
         <div class="modal-player-info">
           <h3>${this.escapeHtml(player.full_name || player.name)}</h3>
           <div class="modal-player-meta">${player.position} · ${
@@ -1055,7 +1061,7 @@ class FPLDraftApp {
     if (validTabs.includes(mainTab)) {
       // Applied by initLiveTab, which both paths below lead to
       if (mainTab === "live") {
-        this.currentLiveSubTab = ["pick", "waivers"].includes(subTab)
+        this.currentLiveSubTab = ["pick", "waivers", "ai"].includes(subTab)
           ? subTab
           : "live";
       }
@@ -1336,7 +1342,7 @@ class FPLDraftApp {
       this.switchStandingsSubTab("season");
     }
     if (!this.isHomeLeague) {
-      // Pick team and Waivers are home-league only too
+      // Pick team, Waivers and AI team are home-league only too
       if (this.currentLiveSubTab !== "live") {
         this.currentLiveSubTab = "live";
         if (this.currentTab === "live") {
@@ -1364,6 +1370,7 @@ class FPLDraftApp {
     this.transfersManagerFilter = null;
     this.playerDataCache = {}; // Clear player data cache
     this.playerCardCache = {};
+    this.aiTeam = {};
 
     this.showLoading(true);
 
@@ -3506,7 +3513,7 @@ class FPLDraftApp {
               entry.flagged_bench && entry.flagged_bench.length > 0
                 ? `
               <div class="squad-section bench-section">
-                <h4>🔥 High EP on Bench</h4>
+                <h4>🔥 High xP on Bench</h4>
                 <div class="player-chips">
                   ${entry.flagged_bench
                     .map((p) => this.renderPlayerChip(p, true))
@@ -4388,6 +4395,7 @@ class FPLDraftApp {
           player.team_color
         )}</div>`
       : this.renderFallbackJersey(player.team_color);
+    const photoHtml = this.renderPlayerPhoto(player.code, jerseyHtml);
 
     // Availability indicator based on chance_of_playing
     // 0 = red (out), 25 = orange (unlikely), 50 = yellow (doubtful), 75 = light (slight doubt)
@@ -4413,7 +4421,7 @@ class FPLDraftApp {
     }">
         ${availabilityBar}
         <div class="jersey">
-          ${jerseyHtml}
+          ${photoHtml}
           ${player.projected ? '<span class="auto-badge">AUTO</span>' : ""}
           ${player.projected_out ? '<span class="out-badge">OUT</span>' : ""}
         </div>
@@ -4430,6 +4438,22 @@ class FPLDraftApp {
   // Jerseys are keyed by team short_name (stable across seasons, unlike
   // numeric team ids which reshuffle alphabetically every year). Missing
   // files (e.g. newly promoted clubs) fall back to the colored SVG shirt.
+  // Photos sit on the Premier League's image server under the permanent
+  // player code. The jersey stays in the markup behind the photo (hidden by
+  // CSS) and shows by itself once a missing photo removes its <img>.
+  renderPlayerPhoto(code, jerseyHtml, small = false) {
+    if (!Number.isInteger(code) || this.missingPlayerPhotos.has(code)) {
+      return jerseyHtml;
+    }
+    const size = small ? "40x40" : "110x140";
+    return `<img class="player-photo" src="https://resources.premierleague.com/premierleague25/photos/players/${size}/${code}.png" alt="" loading="lazy" decoding="async" data-code="${code}" onerror="app.playerPhotoFailed(this)" />${jerseyHtml}`;
+  }
+
+  playerPhotoFailed(img) {
+    this.missingPlayerPhotos.add(Number(img.dataset.code));
+    img.remove();
+  }
+
   getJerseyPath(teamShortName, position) {
     if (!teamShortName) {
       return null; // Will use fallback
@@ -4493,7 +4517,7 @@ class FPLDraftApp {
         this.renderFplPickerResults();
       },
       "picker-reload": () => this.loadFplFreeAgents(),
-      "player-card": (id) => this.openPlayerCard(id),
+      "player-card": (id) => this.openPickerPlayerCard(id),
       "pick-out": (id) => this.pickFplPlayerOut(id),
       sign: () => this.signFplFreeAgent(),
     };
@@ -4570,11 +4594,22 @@ class FPLDraftApp {
     this.loadFplView();
   }
 
+  // The segment on screen: the AI team only needs the home league, Pick team
+  // and Waivers also need the FPL link feature
+  getLiveView() {
+    if (this.currentLiveSubTab === "ai") return this.isHomeLeague ? "ai" : "live";
+    return this.fplLink.entryId ? this.currentLiveSubTab : "live";
+  }
+
   // Refetches what the visible segment shows, never on top of unsaved edits
   loadFplView() {
     const link = this.fplLink;
-    const view = this.currentLiveSubTab;
-    if (view === "live" || !link.entryId || link.saving) return;
+    const view = this.getLiveView();
+    if (view === "ai") {
+      this.loadAiTeam();
+      return;
+    }
+    if (view === "live" || link.saving) return;
     if (!this.getFplLinkKey(link.entryId)) return;
 
     if (view === "pick" && !link.teamLoading && !this.isFplLineupDirty()) {
@@ -4795,19 +4830,26 @@ class FPLDraftApp {
     if (!viewCard || !linkCard) return;
 
     const link = this.fplLink;
-    const view = link.entryId ? this.currentLiveSubTab : "live";
+    const view = this.getLiveView();
+    const needsAccount = view === "pick" || view === "waivers";
     const connected = !!link.entryId && !!this.getFplLinkKey(link.entryId);
-    const showView = view !== "live" && connected;
+    const showView = needsAccount && connected;
 
     document
       .getElementById("liveSubTabs")
-      .classList.toggle("hidden", !link.entryId);
+      .classList.toggle("hidden", !this.isHomeLeague);
     document.querySelectorAll(".live-sub-tabs .sub-tab").forEach((tab) => {
-      tab.classList.toggle("active", tab.dataset.subtab === view);
+      const { subtab } = tab.dataset;
+      tab.classList.toggle("active", subtab === view);
+      tab.classList.toggle(
+        "hidden",
+        !link.entryId && ["pick", "waivers"].includes(subtab)
+      );
     });
     document.getElementById("liveCard").classList.toggle("hidden", view !== "live");
     viewCard.classList.toggle("hidden", !showView);
-    linkCard.classList.toggle("hidden", view === "live");
+    linkCard.classList.toggle("hidden", !needsAccount);
+    this.toggleAiTeam(view === "ai");
 
     const restoreFocus = this.captureFplFocus();
     viewCard.innerHTML = !showView
@@ -4821,7 +4863,7 @@ class FPLDraftApp {
       this.renderFplPickerResults();
     }
 
-    if (view === "live") {
+    if (!needsAccount) {
       linkCard.innerHTML = "";
     } else if (connected) {
       linkCard.innerHTML = this.renderFplAccount(link);
@@ -5024,7 +5066,7 @@ class FPLDraftApp {
       </div>`;
   }
 
-  renderFplJersey(player) {
+  renderFplJersey(player, small = false) {
     // Goes into an attribute, so accept nothing but a plain short name
     const team = /^[A-Z]{3}$/.test(player.team_short) ? player.team_short : "";
     const path = this.getJerseyPath(
@@ -5032,9 +5074,10 @@ class FPLDraftApp {
       player.pos === "GKP" ? "GK" : player.pos
     );
     const fallback = this.renderFallbackJersey();
-    return path
+    const jersey = path
       ? `<img src="${path}" alt="" class="jersey-img" onerror="this.style.display='none';this.nextElementSibling.style.display='block';" /><span class="jersey-fallback" style="display:none;">${fallback}</span>`
       : fallback;
+    return this.renderPlayerPhoto(player.code, jersey, small);
   }
 
   renderFplPlayer(player) {
@@ -5043,7 +5086,7 @@ class FPLDraftApp {
     ];
     return `
       <span class="fpl-player">
-        <span class="fpl-player-jersey">${this.renderFplJersey(player)}</span>
+        <span class="fpl-player-jersey">${this.renderFplJersey(player, true)}</span>
         <span class="fpl-player-name">${this.escapeHtml(player.web_name)}</span>
         <span class="player-pos pos-${posClass}">${this.escapeHtml(player.pos)}</span>
         <span class="fpl-player-team">${this.escapeHtml(player.team_short)}</span>
@@ -5217,9 +5260,18 @@ class FPLDraftApp {
         <button class="player-card fpl-pick-card ${state}" type="button" data-fpl-action="tap-player" data-id="${Number(p.element)}" aria-pressed="${isSelected}">
           <span class="jersey">${this.renderFplJersey(p)}</span>
           <span class="player-name-tag">${this.escapeHtml(p.web_name)}</span>
+          ${
+            p.ep_next != null
+              ? `<span class="fpl-pick-ep">${Number(p.ep_next).toFixed(1)}<small>xP</small></span>`
+              : ""
+          }
           <span class="player-points-tag fixture-display">${this.escapeHtml(p.opponent_label ?? p.team_short)}</span>
         </button>`;
     };
+    const starters = players.slice(0, 11);
+    const xiEp = starters.every((p) => p.ep_next != null)
+      ? starters.reduce((total, p) => total + Number(p.ep_next), 0)
+      : null;
     const hint = !targets
       ? "Tap a player to start a swap"
       : targets.size
@@ -5231,7 +5283,11 @@ class FPLDraftApp {
       ${error}
       <div class="pitch-container">
         <div class="pitch">
-          <div class="pitch-score-badge fpl-formation-badge">${formation}</div>
+          <div class="pitch-score-badge fpl-formation-badge">${
+            xiEp != null
+              ? `<span class="pitch-points">${xiEp.toFixed(1)}<small>xP</small></span><span class="pitch-formation">${formation}</span>`
+              : formation
+          }</div>
           ${["GKP", "DEF", "MID", "FWD"]
             .map(
               (pos) =>
@@ -5739,7 +5795,7 @@ class FPLDraftApp {
     const columns = [
       ["form", "Form", 1],
       ["total_points", "Pts", 0],
-      ["ep_next", "EP", 1],
+      ["ep_next", "xP", 1],
     ];
     const stat = (key, content) =>
       `<span class="fpl-stat ${picker.sort === key ? "is-sorted" : ""}">${content}</span>`;
@@ -5781,17 +5837,14 @@ class FPLDraftApp {
 
   // ---- Player card: opened from the picker, shown in the player modal
 
-  openPlayerCard(id) {
+  openPickerPlayerCard(id) {
     const link = this.fplLink;
     const { picker, freeAgents } = link;
     const canChoose = !picker.playerIn;
     const row = canChoose
       ? freeAgents.find((p) => p.element === id)
       : picker.playerIn;
-    this.playerCard = {
-      link,
-      picker,
-      // Same field names as the server's card, so the header renders at once
+    this.openPlayerCard({
       player: {
         ...row,
         id,
@@ -5799,15 +5852,24 @@ class FPLDraftApp {
         team: row.team_short,
         chance_of_playing: row.chance,
       },
-    };
+      opener: `[data-fpl-action="player-card"][data-id="${id}"]`,
+      choice: canChoose ? { link, picker } : null,
+    });
+  }
+
+  // `player` uses the field names of the server's card, so the header renders
+  // at once. `opener` is the selector that gets focus back on close, `choice`
+  // the picker state the Choose button acts on (no button without it).
+  openPlayerCard({ player, opener, choice = null }) {
+    this.playerCard = { player, opener, choice };
     this.showPlayerModal(
       `
       <div id="playerCardHeader"></div>
       <div id="playerCardDetails" class="player-card-details"></div>
       ${
-        canChoose
+        choice
           ? `<div class="player-card-footer">
-              <button class="btn btn-primary" type="button" data-card-action="choose">Choose ${this.escapeHtml(row.web_name)}</button>
+              <button class="btn btn-primary" type="button" data-card-action="choose">Choose ${this.escapeHtml(player.web_name)}</button>
             </div>`
           : ""
       }`,
@@ -5817,10 +5879,10 @@ class FPLDraftApp {
   }
 
   choosePlayerCard() {
-    const { link, picker, player } = this.playerCard;
+    const { choice, player } = this.playerCard;
     this.closePlayerModal();
     // The account or the picker may have been reset behind the open card
-    if (link === this.fplLink && picker === link.picker) {
+    if (choice.link === this.fplLink && choice.picker === choice.link.picker) {
       this.pickFplPlayerIn(player.id);
     }
   }
@@ -5878,6 +5940,7 @@ class FPLDraftApp {
     document.getElementById("playerCardHeader").innerHTML = `
       <div class="modal-player-header">
         <div class="modal-player-jersey">${this.renderFplJersey({
+          code: player.code,
           team_short: player.team,
           pos: player.position,
         })}</div>
@@ -5889,7 +5952,7 @@ class FPLDraftApp {
         </div>
         <div class="player-card-ratings">
           ${rating("Form", player.form)}
-          ${rating("EP", player.ep_next)}
+          ${rating("xP", player.ep_next)}
         </div>
       </div>
       ${news ? `<div class="modal-player-news">${this.escapeHtml(news)}</div>` : ""}`;
@@ -5990,6 +6053,393 @@ class FPLDraftApp {
           ? `<ol class="player-card-matches">${matches.join("")}</ol>`
           : none("No matches yet")
       }`;
+  }
+
+  // ================== AI TEAM ==================
+  // The best XI of free agents per gameweek (server/ai-team.js). Rendered
+  // apart from #fplSection because it needs no FPL account.
+
+  setupAiTeam() {
+    const actions = {
+      week: (event) => {
+        this.aiTeam.event = event;
+        this.renderAiTeam();
+      },
+      player: (id) => this.openAiPlayerCard(id),
+      reload: () => this.loadAiTeam(),
+    };
+    document.getElementById("aiTeamSection").addEventListener("click", (e) => {
+      const el = e.target.closest("[data-ai-action]");
+      if (el) actions[el.dataset.aiAction](Number(el.dataset.id));
+    });
+  }
+
+  toggleAiTeam(show) {
+    const section = document.getElementById("aiTeamSection");
+    const wasShown = !section.classList.contains("hidden");
+    section.classList.toggle("hidden", !show);
+    if (!show) section.innerHTML = "";
+    else if (!wasShown) this.renderAiTeam();
+  }
+
+  async loadAiTeam() {
+    const state = this.aiTeam;
+    if (this.getLiveView() !== "ai" || !this.leagueId || state.loading) return;
+    // The next team changes as managers sign players
+    if (!state.error && Date.now() - state.loadedAt < 60 * 1000) return;
+
+    Object.assign(state, { loading: true, error: "" });
+    this.renderAiTeam();
+    try {
+      const response = await fetch(
+        `/api/league/${encodeURIComponent(this.leagueId)}/ai-team`
+      ).catch(() => null);
+      const data = await response?.json().catch(() => null);
+      if (!response?.ok || !data) {
+        throw new Error(data?.error || "Could not load the AI team");
+      }
+      Object.assign(state, { data, loadedAt: Date.now() });
+    } catch (error) {
+      state.error = error.message;
+    }
+    state.loading = false;
+    if (state === this.aiTeam) this.renderAiTeam();
+  }
+
+  getAiWeek() {
+    const { data, event } = this.aiTeam;
+    const weeks = [data.next, ...data.history].filter(Boolean);
+    return weeks.find((w) => w.event === event) ?? weeks[0];
+  }
+
+  openAiPlayerCard(id) {
+    const week = this.getAiWeek();
+    const player = [...week.xi, ...week.bench].find((p) => p.id === id);
+    const isNext = week === this.aiTeam.data.next;
+    this.openPlayerCard({
+      player: {
+        ...player,
+        status: player.status ?? "a",
+        ep_next: isNext ? player.xp : null,
+      },
+      opener: `[data-ai-action="player"][data-id="${id}"]`,
+    });
+  }
+
+  renderAiTeam() {
+    const section = document.getElementById("aiTeamSection");
+    if (section.classList.contains("hidden")) return;
+    const { data, error, loading } = this.aiTeam;
+
+    const errorHtml = error
+      ? `
+        <div class="card fpl-link-retry">
+          <p class="fpl-link-error" role="alert">${this.escapeHtml(error)}</p>
+          <button class="btn fpl-link-secondary" type="button" data-ai-action="reload">Try again</button>
+        </div>`
+      : "";
+    if (!data) {
+      section.innerHTML =
+        errorHtml ||
+        `<div class="card">${this.renderFplLoading("Loading the AI team...")}</div>`;
+      return;
+    }
+
+    const focused = section.contains(document.activeElement)
+      ? document.activeElement.dataset
+      : null;
+    const chipsScroll = section.querySelector(".ai-weeks")?.scrollLeft ?? 0;
+    section.innerHTML = `
+      ${errorHtml}
+      ${data.next ? this.renderAiSoFar(data.next) : ""}
+      ${this.renderAiWeekCard(data)}
+      ${this.renderAiSeason(data)}`;
+    const chips = section.querySelector(".ai-weeks");
+    if (chips) chips.scrollLeft = chipsScroll;
+    if (focused?.aiAction) {
+      section
+        .querySelector(
+          `[data-ai-action="${focused.aiAction}"][data-id="${focused.id}"]`
+        )
+        ?.focus({ preventScroll: true });
+    }
+  }
+
+  getManagerFirstName(manager) {
+    const name = (manager || "").split(" ")[0];
+    return this.escapeHtml(name.charAt(0).toUpperCase() + name.slice(1));
+  }
+
+  renderAiSoFar({ event, xp, managers }) {
+    const named = (list) =>
+      list
+        .map((m) => `${this.getManagerFirstName(m.manager)} (${m.xp.toFixed(1)})`)
+        .join(", ");
+    const lower = managers.filter((m) => m.xp < xp).sort((a, b) => a.xp - b.xp);
+    const level = managers.filter((m) => m.xp === xp);
+    let comparison = "";
+    if (lower.length) {
+      comparison = ` · more than ${named(lower)}. Pick up someone better before the deadline.`;
+    } else if (level.length) {
+      comparison = ` · level with ${named(level)}.`;
+    } else if (managers.length) {
+      comparison = " · less than every team.";
+    }
+    return `
+      <div class="card">
+        <div class="fpl-view-header">
+          <h3>GW${Number(event)} · AI team so far</h3>
+          <p>Today's free agents, by expected points</p>
+        </div>
+        <p class="ai-verdict"><strong>${xp.toFixed(1)} xP</strong>${comparison}</p>
+      </div>`;
+  }
+
+  renderAiWeekCard(data) {
+    const week = this.getAiWeek();
+    if (!week) {
+      return `<div class="card"><p class="empty-state">No upcoming gameweek</p></div>`;
+    }
+    const isNext = week === data.next;
+    const chip = (w) => `
+      <button class="filter-chip ${w === week ? "active" : ""}" type="button" data-ai-action="week" data-id="${Number(w.event)}" aria-pressed="${w === week}">${Number(w.event)}${w === data.next ? " · next" : ""}</button>`;
+
+    const subtitle = isNext
+      ? week.deadline
+        ? `Deadline ${this.formatFplTime(week.deadline)}`
+        : "Next gameweek"
+      : `Gameweek ${Number(week.event)}${week.state === "live" ? ", in progress" : ""}`;
+    const note = isNext
+      ? "As it stands: today's free agents. It is settled at the deadline from the squad saved then, so a free agent someone picks up before the deadline drops out."
+      : "From the squad saved just before the deadline.";
+
+    const row = (position) => `
+      <div class="pitch-row ${position.toLowerCase()}">${week.xi
+        .filter((p) => p.position === position)
+        .map((p) => this.renderAiPlayer(p, week, isNext))
+        .join("")}</div>`;
+    const benchLabel = (p, i) => {
+      if (isNext) return ["Sub GK", "1st sub", "2nd sub", "3rd sub"][i] ?? "";
+      return p.subbed_off ? "Subbed off" : "Unused";
+    };
+
+    return `
+      <div class="card">
+        <div class="fpl-view-header">
+          <h3>AI team</h3>
+          <p>${subtitle}</p>
+        </div>
+        <div class="ai-weeks" role="group" aria-label="Gameweek">
+          ${[data.next, ...data.history].filter(Boolean).map(chip).join("")}
+        </div>
+        ${this.renderAiSummary(week, isNext)}
+        <div class="pitch-container">
+          <div class="pitch">
+            ${["GK", "DEF", "MID", "FWD"].map(row).join("")}
+          </div>
+          <div class="bench-section">
+            <div class="bench-title">${isNext ? "Bench, in the order they come on" : "Bench"}</div>
+            <div class="bench-players">
+              ${week.bench
+                .map(
+                  (p, i) =>
+                    `<div class="fpl-bench-slot ${p.subbed_off ? "is-off" : ""}"><span>${benchLabel(p, i)}</span>${this.renderAiPlayer(p, week, isNext)}</div>`
+                )
+                .join("")}
+            </div>
+          </div>
+        </div>
+        ${isNext ? "" : this.renderAiManagers(week)}
+        <p class="ai-note">${note}</p>
+      </div>`;
+  }
+
+  renderAiSummary(week, isNext) {
+    const stat = (value, label, extra = "") => `
+      <div>
+        <strong>${value}</strong>
+        <span>${label}</span>
+        ${extra ? `<small>${extra}</small>` : ""}
+      </div>`;
+    const league = isNext ? week.league_xp : week.league_points;
+    const positions = {
+      GK: "Goalkeeper",
+      DEF: "Defence",
+      MID: "Midfield",
+      FWD: "Attack",
+    };
+    return `
+      <div class="ai-summary">
+        ${stat(this.escapeHtml(week.formation), "formation")}
+        ${
+          isNext
+            ? stat(week.xp.toFixed(1), "expected points")
+            : stat(
+                Number(week.points),
+                week.state === "live" ? "points so far" : "points",
+                `${week.xp.toFixed(1)} expected`
+              )
+        }
+        ${
+          league == null
+            ? ""
+            : stat(
+                league.toFixed(1),
+                isNext ? "League expected" : "League average",
+                isNext
+                  ? ""
+                  : `${this.formatOrdinal(week.rank)} of ${week.managers.length + 1}`
+              )
+        }
+      </div>
+      <div class="ai-lines">
+        <h4>The XI</h4>
+        <div>
+          ${week.by_position
+            .map(
+              ({ position, count, value }) => `
+            <p><span>${positions[position]} ×${Number(count)}</span><strong>${
+              isNext ? value.toFixed(1) : Number(value)
+            }</strong></p>`
+            )
+            .join("")}
+        </div>
+      </div>`;
+  }
+
+  formatOrdinal(n) {
+    const teen = n % 100 >= 11 && n % 100 <= 13;
+    return n + ((!teen && ["", "st", "nd", "rd"][n % 10]) || "th");
+  }
+
+  renderAiPlayer(player, week, isNext) {
+    const xp = Number(player.xp).toFixed(1);
+    let stats;
+    if (isNext) {
+      stats = `
+        <span class="fpl-pick-ep">${xp}<small>xP</small></span>
+        <span class="player-points-tag fixture-display">${this.escapeHtml(player.opponent_label)}</span>`;
+    } else {
+      const played = player.minutes > 0;
+      // Mid-gameweek, no minutes may just mean the match has not started
+      const missedOut =
+        !played && (week.state === "done" || player.fixtures_finished);
+      const pointsClass = !played
+        ? "finished"
+        : week.state === "live"
+          ? "has-points"
+          : "";
+      stats = `
+        <span class="player-points-tag ${pointsClass}">${Number(player.points)}</span>
+        <span class="ai-player-note">${missedOut ? "Didn't play" : `${xp} xP`}</span>`;
+    }
+    return `
+      <button class="player-card fpl-pick-card" type="button" data-ai-action="player" data-id="${Number(player.id)}" aria-haspopup="dialog">
+        <span class="jersey">
+          ${this.renderFplJersey({
+            code: player.code,
+            team_short: player.team,
+            pos: player.position,
+          })}
+          ${player.came_on ? '<span class="auto-badge">SUB</span>' : ""}
+        </span>
+        <span class="player-name-tag">${this.escapeHtml(player.web_name)}</span>
+        ${stats}
+      </button>`;
+  }
+
+  renderAiManagers({ managers, points, state }) {
+    if (!managers.length) return "";
+    const verdict = (m) => {
+      if (m.points === points) return ["", "Level with the AI"];
+      const won = m.points > points;
+      if (state === "live") {
+        return won ? ["is-up", "Ahead of the AI"] : ["is-down", "Behind the AI"];
+      }
+      return won ? ["is-up", "Beat the AI"] : ["is-down", "Lost to the AI"];
+    };
+    return `
+      <ul class="ai-managers">
+        ${[...managers]
+          .sort((a, b) => b.points - a.points)
+          .map((m) => {
+            const [className, text] = verdict(m);
+            return `
+          <li>
+            <span>${this.getManagerFirstName(m.manager)}</span>
+            <strong>${Number(m.points)}</strong>
+            <span class="${className}">${text}</span>
+          </li>`;
+          })
+          .join("")}
+      </ul>`;
+  }
+
+  // [3, 5, 6, 7] -> "3, 5-7"
+  formatGameweeks(events) {
+    const ranges = [];
+    for (const event of events) {
+      const last = ranges[ranges.length - 1];
+      if (last && event === last[1] + 1) last[1] = event;
+      else ranges.push([event, event]);
+    }
+    return ranges.map(([a, b]) => (a === b ? a : `${a}-${b}`)).join(", ");
+  }
+
+  renderAiSeason({ season, history, history_error: failed, stored }) {
+    if (!season) {
+      let text =
+        "Results start with the first gameweek whose deadline passes from now on.";
+      if (failed) text = "Past results could not be loaded. Try again later.";
+      else if (history.length) text = "Man vs AI starts once this gameweek is finished.";
+      else if (!stored) text = "Results are not being saved right now.";
+      return `<p class="ai-quiet">${text}</p>`;
+    }
+
+    const { events, ai_points: aiPoints, managers } = season;
+    const rows = [
+      ...managers.map((m) => ({
+        name: this.getManagerFirstName(m.manager),
+        points: m.points,
+        record: [m.won, m.lost, ...(m.drawn ? [m.drawn] : [])].join("-"),
+        diff: m.diff,
+      })),
+      { name: "AI team", points: aiPoints, isAi: true },
+    ].sort((a, b) => b.points - a.points);
+    const rank = (row) => 1 + rows.filter((r) => r.points > row.points).length;
+    const diffCell = ({ diff, isAi }) => {
+      if (isAi) return "<td>-</td>";
+      const className = diff > 0 ? "is-up" : diff < 0 ? "is-down" : "";
+      return `<td class="${className}">${diff > 0 ? "+" : ""}${diff}</td>`;
+    };
+    return `
+      <div class="card">
+        <div class="fpl-view-header">
+          <h3>Man vs AI</h3>
+          <p>Every gameweek you play the AI team: score more than it and you win the week. Points are totals over ${
+            events.length === 1 ? "gameweek" : "gameweeks"
+          } ${this.formatGameweeks(events)}, <span class="ai-nowrap">W-L</span> counts the weeks, and vs AI is your points minus the AI's.</p>
+        </div>
+        <table class="ai-table">
+          <thead>
+            <tr><th>#</th><th>Manager</th><th>Points</th><th>W-L</th><th>vs AI</th></tr>
+          </thead>
+          <tbody>
+            ${rows
+              .map(
+                (r) => `
+              <tr class="${r.isAi ? "is-ai" : ""}">
+                <td>${rank(r)}</td>
+                <td>${r.name}</td>
+                <td>${Number(r.points)}</td>
+                <td>${r.isAi ? "-" : r.record}</td>
+                ${diffCell(r)}
+              </tr>`
+              )
+              .join("")}
+          </tbody>
+        </table>
+      </div>`;
   }
 
   // ================== UTILITY METHODS ==================
