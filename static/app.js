@@ -2716,7 +2716,7 @@ class FPLDraftApp {
       return;
     }
 
-    const { gw_deadline, waivers_deadline, next_gw } = this.gamesData.deadlines;
+    const { gw_deadline, waivers_deadline, gw } = this.gamesData.deadlines;
 
     const formatDeadline = (isoString) => {
       if (!isoString)
@@ -2762,7 +2762,7 @@ class FPLDraftApp {
     this.deadlinesContainer.innerHTML = `
       <div class="deadlines-row">
         <div class="deadline-item">
-          <span class="deadline-label">GW${next_gw} Deadline</span>
+          <span class="deadline-label">GW${Number(gw)} Deadline</span>
           <span class="deadline-time ${gwDeadline.status}">${gwDeadline.text}</span>
           <span class="deadline-remaining ${gwDeadline.status}">${gwDeadline.remaining}</span>
         </div>

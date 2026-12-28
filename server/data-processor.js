@@ -1817,8 +1817,12 @@ export class LeagueDataProcessor {
 
     let waiversDeadline = null;
     try {
-      const draftDeadlines = await this.client.getDeadlines();
-      waiversDeadline = draftDeadlines.next_waivers;
+      const draft = await this.client.getBootstrapStatic();
+      const draftEvents = Array.isArray(draft.events)
+        ? draft.events
+        : draft.events?.data ?? [];
+      waiversDeadline =
+        draftEvents.find((e) => e.id === targetGw)?.waivers_time ?? null;
     } catch (e) {
       // draft API unavailable - no waivers info
     }
@@ -1875,8 +1879,8 @@ export class LeagueDataProcessor {
       fixtures: fixturesByDate[date],
     }));
 
-    const upcomingGw = nextGw ?? currentGw + 1;
-    const upcomingEvent = events.find((e) => e.id === upcomingGw);
+    // The deadlines shown belong to the gameweek being looked at
+    const deadlineEvent = events.find((e) => e.id === targetGw);
 
     return {
       current_gw: currentGw,
@@ -1884,9 +1888,9 @@ export class LeagueDataProcessor {
       total_gws: 38,
       schedule,
       deadlines: {
-        gw_deadline: upcomingEvent?.deadline_time ?? null,
+        gw_deadline: deadlineEvent?.deadline_time ?? null,
         waivers_deadline: waiversDeadline,
-        next_gw: upcomingGw,
+        gw: targetGw,
       },
     };
   }
