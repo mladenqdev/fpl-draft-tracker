@@ -3,6 +3,7 @@
  * Processes league data for display and analysis
  * Note: Response keys use snake_case to match frontend expectations
  */
+import { createPlayerMatcher } from "./api-client.js";
 
 // Jersey-fallback colors keyed by team short_name - stable across seasons,
 // unlike numeric team ids which reshuffle alphabetically every year.
@@ -34,6 +35,17 @@ const TEAM_COLORS = {
   WHU: "#7a263a",
   WOL: "#fdb913",
 };
+
+const LAST_GAMEWEEK = 38;
+
+// [element id, stats] pairs. FPL sends the live players as a list or as an
+// object keyed by id.
+function liveStats(liveData) {
+  const elements = liveData.elements ?? {};
+  return Array.isArray(elements)
+    ? elements.map((e) => [e.id, e.stats ?? {}])
+    : Object.entries(elements).map(([id, e]) => [parseInt(id), e.stats ?? {}]);
+}
 
 export class LeagueDataProcessor {
   constructor(client) {
@@ -82,24 +94,54 @@ export class LeagueDataProcessor {
     return processed.sort((a, b) => a.rank - b.rank);
   }
 
-  async getMonthlyPoints(leagueId) {
+  // Everybody's points per gameweek, or an error. Cash is settled from the
+  // ranks and the race chart names a leader: without one of the managers the
+  // others would move up, so a partial answer is refused instead of returned
+  // (and cached).
+  async _loadEntryHistories(leagueId) {
     const leagueData = await this.client.getLeagueDetails(leagueId);
-    const leagueEntries = leagueData.league_entries ?? [];
+    const entries = (leagueData.league_entries ?? []).filter((e) => e.entry_id);
+    return Promise.all(
+      entries.map(async (entry, idx) => {
+        let data;
+        try {
+          data = await this.client.getEntryHistory(entry.entry_id);
+        } catch (e) {
+          console.error(
+            `Error fetching history for entry ${entry.entry_id}:`,
+            e.message
+          );
+          throw new Error(
+            "Could not load every manager's points from FPL. Try again in a minute."
+          );
+        }
+        return {
+          entryId: entry.entry_id,
+          entryName: entry.entry_name ?? "Unknown",
+          playerName: `${entry.player_first_name ?? ""} ${
+            entry.player_last_name ?? ""
+          }`.trim(),
+          colorIndex: idx,
+          historyData: data.history ?? [],
+        };
+      })
+    );
+  }
+
+  async getMonthlyPoints(leagueId) {
+    // Read before the histories: a gameweek finalized in between is then
+    // still open in this table, never settled from points loaded too early
+    const gameweekState = await this.client.getGameweekState();
     const gwDates = await this.client.getGameweekDates();
-    const currentGw = await this.client.getCurrentGameweek();
+    const entryHistories = await this._loadEntryHistories(leagueId);
+    return this._monthlyTable(entryHistories, gwDates, gameweekState);
+  }
 
-    // The current GW counts as played only once FPL finalizes it (bonus +
-    // autosubs). current_event flips at the deadline, so without this check
-    // the live GW would complete its month early and settle cash mid-play.
-    let currentGwFinished = false;
-    try {
-      const gameStatus = await this.client.getGameStatus();
-      currentGwFinished = gameStatus.current_event_finished === true;
-    } catch (e) {
-      console.error("Error fetching game status:", e.message);
-    }
-
-    // Calculate total GWs per month and played GWs per month
+  _monthlyTable(entryHistories, gwDates, { current_gw: currentGw, finished }) {
+    // Calculate total GWs per month and played GWs per month. The current GW
+    // counts as played only once FPL finalizes it (bonus + autosubs).
+    // current_event flips at the deadline, so without this check the live GW
+    // would complete its month early and settle cash mid-play.
     const monthGwTotals = {};
     const monthGwPlayed = {};
 
@@ -108,7 +150,7 @@ export class LeagueDataProcessor {
       const monthKey = `${info.year}-${String(info.monthNum).padStart(2, "0")}`;
 
       monthGwTotals[monthKey] = (monthGwTotals[monthKey] ?? 0) + 1;
-      if (gwId < currentGw || (gwId === currentGw && currentGwFinished)) {
+      if (gwId < currentGw || (gwId === currentGw && finished)) {
         monthGwPlayed[monthKey] = (monthGwPlayed[monthKey] ?? 0) + 1;
       }
     }
@@ -116,36 +158,8 @@ export class LeagueDataProcessor {
     // Initialize monthly data structure
     const monthlyData = {};
 
-    // Fetch all entry histories in parallel for better performance
-    const entryHistoryPromises = leagueEntries
-      .filter((entry) => entry.entry_id)
-      .map((entry) =>
-        this.client
-          .getEntryHistory(entry.entry_id)
-          .then((history) => ({
-            success: true,
-            entryId: entry.entry_id,
-            entryName: entry.entry_name ?? "Unknown",
-            playerName: `${entry.player_first_name ?? ""} ${
-              entry.player_last_name ?? ""
-            }`.trim(),
-            historyData: history.history ?? [],
-          }))
-          .catch((e) => {
-            console.error(
-              `Error fetching history for entry ${entry.entry_id}:`,
-              e.message
-            );
-            return { success: false, entryId: entry.entry_id };
-          })
-      );
-
-    const entryHistories = await Promise.all(entryHistoryPromises);
-
     // Process all fetched histories
     for (const result of entryHistories) {
-      if (!result.success) continue;
-
       const { entryId, entryName, playerName, historyData } = result;
 
       for (const gwData of historyData) {
@@ -234,74 +248,56 @@ export class LeagueDataProcessor {
   }
 
   async getSeasonStory(leagueId) {
-    const leagueData = await this.client.getLeagueDetails(leagueId);
-    const leagueEntries = leagueData.league_entries ?? [];
-    const currentGw = await this.client.getCurrentGameweek();
+    const gameweekState = await this.client.getGameweekState();
+    const { current_gw: currentGw, finished } = gameweekState;
     const gws = Array.from({ length: currentGw }, (_, i) => i + 1);
+    const gwDates = await this.client.getGameweekDates();
+    const entryHistories = await this._loadEntryHistories(leagueId);
 
-    // Fetch all entry histories in parallel (same pattern as getMonthlyPoints)
-    const entryHistoryPromises = leagueEntries
-      .filter((entry) => entry.entry_id)
-      .map((entry, idx) =>
-        this.client
-          .getEntryHistory(entry.entry_id)
-          .then((history) => ({
-            success: true,
-            entryId: entry.entry_id,
-            entryName: entry.entry_name ?? "Unknown",
-            playerName: `${entry.player_first_name ?? ""} ${
-              entry.player_last_name ?? ""
-            }`.trim(),
-            colorIndex: idx,
-            historyData: history.history ?? [],
-          }))
-          .catch((e) => {
-            console.error(
-              `Error fetching history for entry ${entry.entry_id}:`,
-              e.message
-            );
-            return { success: false, entryId: entry.entry_id };
-          })
-      );
+    // The race follows the gameweek being played, the records wait for its
+    // final points: from the deadline on FPL has it with 0 or partial ones
+    const settledGws = finished ? gws : gws.slice(0, -1);
 
-    const entryHistories = await Promise.all(entryHistoryPromises);
+    const hasScore = new Set();
+    const series = entryHistories.map((r) => {
+      const pointsByGw = {};
+      for (const gwData of r.historyData) {
+        if (!gwData.event) continue;
+        pointsByGw[gwData.event] = gwData.points ?? 0;
+        hasScore.add(`${r.entryId}:${gwData.event}`);
+      }
 
-    const series = entryHistories
-      .filter((r) => r.success)
-      .map((r) => {
-        const pointsByGw = {};
-        for (const gwData of r.historyData) {
-          if (gwData.event) pointsByGw[gwData.event] = gwData.points ?? 0;
-        }
+      const gwPoints = gws.map((gw) => pointsByGw[gw] ?? 0);
+      const cumulative = [];
+      let running = 0;
+      for (const points of gwPoints) {
+        running += points;
+        cumulative.push(running);
+      }
 
-        const gwPoints = gws.map((gw) => pointsByGw[gw] ?? 0);
-        const cumulative = [];
-        let running = 0;
-        for (const points of gwPoints) {
-          running += points;
-          cumulative.push(running);
-        }
-
-        return {
-          entry_id: r.entryId,
-          entry_name: r.entryName,
-          manager: r.playerName,
-          color_index: r.colorIndex,
-          gw_points: gwPoints,
-          cumulative,
-        };
-      });
+      return {
+        entry_id: r.entryId,
+        entry_name: r.entryName,
+        manager: r.playerName,
+        color_index: r.colorIndex,
+        gw_points: gwPoints,
+        cumulative,
+      };
+    });
 
     // ---- Records ----
     let highestGw = null;
     let lowestGw = null;
     for (const s of series) {
-      s.gw_points.forEach((points, i) => {
+      settledGws.forEach((gw, i) => {
+        // The weeks before a manager joined are nobody's lowest
+        if (!hasScore.has(`${s.entry_id}:${gw}`)) return;
+        const points = s.gw_points[i];
         if (!highestGw || points > highestGw.points) {
-          highestGw = { ...this._storyEntryRef(s), gw: gws[i], points };
+          highestGw = { ...this._storyEntryRef(s), gw, points };
         }
         if (!lowestGw || points < lowestGw.points) {
-          lowestGw = { ...this._storyEntryRef(s), gw: gws[i], points };
+          lowestGw = { ...this._storyEntryRef(s), gw, points };
         }
       });
     }
@@ -310,7 +306,7 @@ export class LeagueDataProcessor {
     const topCounts = {};
     series.forEach((s) => (topCounts[s.entry_id] = 0));
     let biggestLead = null;
-    gws.forEach((gw, i) => {
+    settledGws.forEach((gw, i) => {
       const totals = series.map((s) => s.cumulative[i]).sort((a, b) => b - a);
       const max = totals[0];
       const gap = totals.length > 1 ? max - totals[1] : 0;
@@ -330,7 +326,7 @@ export class LeagueDataProcessor {
     let longestStreak = null;
     const streaks = {};
     series.forEach((s) => (streaks[s.entry_id] = 0));
-    gws.forEach((gw, i) => {
+    settledGws.forEach((gw, i) => {
       const best = Math.max(...series.map((s) => s.gw_points[i]));
       const winners = series.filter((s) => s.gw_points[i] === best);
       for (const s of series) {
@@ -352,24 +348,20 @@ export class LeagueDataProcessor {
 
     // Best month (reuses the monthly breakdown)
     let bestMonth = null;
-    try {
-      const months = await this.getMonthlyPoints(leagueId);
-      for (const month of months) {
-        if (
-          month.winner &&
-          (!bestMonth || month.winner.total_points > bestMonth.points)
-        ) {
-          bestMonth = {
-            entry_id: month.winner.entry_id,
-            entry_name: month.winner.entry_name,
-            manager: month.winner.player_name,
-            month_name: month.month_name,
-            points: month.winner.total_points,
-          };
-        }
+    const settledHistories = entryHistories.map((r) => ({
+      ...r,
+      historyData: r.historyData.filter((g) => settledGws.includes(g.event)),
+    }));
+    for (const month of this._monthlyTable(settledHistories, gwDates, gameweekState)) {
+      if (!bestMonth || month.winner.total_points > bestMonth.points) {
+        bestMonth = {
+          entry_id: month.winner.entry_id,
+          entry_name: month.winner.entry_name,
+          manager: month.winner.player_name,
+          month_name: month.month_name,
+          points: month.winner.total_points,
+        };
       }
-    } catch (e) {
-      console.error("Error computing best month:", e.message);
     }
 
     return {
@@ -707,44 +699,29 @@ export class LeagueDataProcessor {
 
   /**
    * Builds a lookup of gw -> playerId -> points for all played gameweeks
-   * (one live-event request per gameweek, fetched in parallel).
+   * (one live-event request per gameweek, fetched in parallel). Rejects when
+   * a gameweek fails: counted as 0 points it would give wrong totals, which
+   * the routes keep for hours.
    */
   async _buildSeasonPointsMap(currentGw) {
     const gwRange = Array.from({ length: currentGw }, (_, i) => i + 1);
-    const liveDataPromises = gwRange.map((gw) =>
-      this.client
-        .getEventLive(gw)
-        .then((liveData) => {
-          const elements = liveData.elements ?? {};
-          let pointsMap;
-
-          if (Array.isArray(elements)) {
-            pointsMap = Object.fromEntries(
-              elements.map((e) => [e.id, e.stats?.total_points ?? 0])
-            );
-          } else {
-            pointsMap = Object.fromEntries(
-              Object.entries(elements).map(([k, v]) => [
-                parseInt(k),
-                v.stats?.total_points ?? 0,
-              ])
-            );
-          }
-          return { gw, pointsMap, success: true };
-        })
-        .catch((e) => {
+    const pointsByGw = await Promise.all(
+      gwRange.map(async (gw) => {
+        try {
+          const live = liveStats(await this.client.getEventLive(gw));
+          return [
+            gw,
+            Object.fromEntries(live.map(([id, s]) => [id, s.total_points ?? 0])),
+          ];
+        } catch (e) {
           console.error(`Error fetching live data for GW ${gw}:`, e.message);
-          return { gw, pointsMap: {}, success: false };
-        })
+          throw new Error(
+            `Could not load the points of gameweek ${gw} from FPL. Try again in a minute.`
+          );
+        }
+      })
     );
-
-    const liveDataResults = await Promise.all(liveDataPromises);
-
-    const seasonPointsMap = {};
-    for (const result of liveDataResults) {
-      seasonPointsMap[result.gw] = result.pointsMap;
-    }
-    return seasonPointsMap;
+    return Object.fromEntries(pointsByGw);
   }
 
   async getBenchPoints(leagueId) {
@@ -781,11 +758,17 @@ export class LeagueDataProcessor {
             success: true,
           }))
           .catch((e) => {
+            // No lineup that week: he joined the league later
+            if (e.response?.status === 404) {
+              return { gw, picks: [], success: false };
+            }
             console.error(
               `Error fetching GW ${gw} for entry ${entryId}:`,
               e.message
             );
-            return { gw, picks: [], success: false };
+            throw new Error(
+              `Could not load the lineups of gameweek ${gw} from FPL. Try again in a minute.`
+            );
           })
       );
 
@@ -890,11 +873,8 @@ export class LeagueDataProcessor {
     for (const gw of gwRange) {
       try {
         const liveData = await this.client.getEventLive(gw);
-        const elements = liveData.elements ?? {};
-
-        for (const [playerIdStr, playerData] of Object.entries(elements)) {
-          const playerId = parseInt(playerIdStr);
-          const points = playerData.stats?.total_points ?? 0;
+        for (const [playerId, stats] of liveStats(liveData)) {
+          const points = stats.total_points ?? 0;
 
           if (!playerPoints[playerId]) {
             playerPoints[playerId] = { gwPoints: {}, total: 0 };
@@ -1085,7 +1065,7 @@ export class LeagueDataProcessor {
     const upcomingGws = Array.from(
       { length: numGws },
       (_, i) => currentGw + 1 + i
-    );
+    ).filter((gw) => gw <= LAST_GAMEWEEK);
 
     // Build team fixtures
     const teamFixtures = {};
@@ -1177,12 +1157,9 @@ export class LeagueDataProcessor {
       console.error("Error fetching FPL expected points:", e.message);
     }
 
-    // Cross-reference by name + team (name alone collides for players
-    // sharing a web_name; team ids match across the two APIs in-season)
-    const nameToEp = {};
-    for (const data of Object.values(fplEpMap)) {
-      nameToEp[`${data.webName.toLowerCase()}|${data.team}`] = data;
-    }
+    const xpOf = createPlayerMatcher(
+      Object.values(fplEpMap).map((p) => ({ ...p, web_name: p.webName }))
+    );
 
     const results = [];
 
@@ -1212,8 +1189,7 @@ export class LeagueDataProcessor {
           const playerWebName = playerInfo.web_name ?? `Player ${playerId}`;
           const teamInfo = teamsMap[playerInfo.team] ?? {};
 
-          const epData =
-            nameToEp[`${playerWebName.toLowerCase()}|${playerInfo.team}`] ?? {};
+          const epData = xpOf(playerInfo) ?? {};
           const epNext = epData.epNext ?? 0;
           const chance = epData.chanceOfPlaying;
           const news = epData.news ?? "";
@@ -1280,7 +1256,8 @@ export class LeagueDataProcessor {
   }
 
   async getLiveTeam(leagueId, entryId) {
-    const currentGw = await this.client.getCurrentGameweek();
+    const { current_gw: currentGw, finished: gwFinalized } =
+      await this.client.getGameweekState();
     const playersMap = await this.client.getPlayersMap();
     const teamsMap = await this.client.getTeamsMap();
 
@@ -1289,18 +1266,8 @@ export class LeagueDataProcessor {
     let draftFixtures = [];
     try {
       const liveData = await this.client.getEventLive(currentGw);
-      const elements = liveData.elements ?? {};
       draftFixtures = liveData.fixtures ?? [];
-
-      if (Array.isArray(elements)) {
-        livePoints = Object.fromEntries(
-          elements.map((e) => [e.id, e.stats ?? {}])
-        );
-      } else {
-        livePoints = Object.fromEntries(
-          Object.entries(elements).map(([k, v]) => [parseInt(k), v.stats ?? {}])
-        );
-      }
+      livePoints = Object.fromEntries(liveStats(liveData));
     } catch (e) {
       console.error("Error fetching live data:", e.message);
     }
@@ -1389,10 +1356,12 @@ export class LeagueDataProcessor {
 
     // Get team lineup (may not exist: new GW, off-season, wiped season)
     let picks = [];
+    let officialSubs = [];
     let lineupAvailable = true;
     try {
       const eventData = await this.client.getEntryEvent(entryId, currentGw);
       picks = eventData.picks ?? [];
+      officialSubs = eventData.subs ?? [];
     } catch (e) {
       console.error(
         `Error fetching lineup for entry ${entryId}, GW ${currentGw}:`,
@@ -1443,6 +1412,12 @@ export class LeagueDataProcessor {
       const fixtureStarted = teamFixtures.some((f) => f.started);
       const fixtureFinishedAll =
         teamFixtures.length > 0 && teamFixtures.every((f) => f.finished);
+      // Also true for a club without a match: he cannot get minutes any more
+      const nothingLeftToPlay =
+        fixtureFinishedAll ||
+        (gwFixtures.length > 0 &&
+          teamFixtures.length === 0 &&
+          playerInfo.team !== undefined);
       const opponentLabel =
         teamFixtures
           .map((f) => `${f.opponent} (${f.is_home ? "H" : "A"})`)
@@ -1511,7 +1486,7 @@ export class LeagueDataProcessor {
         // Fixture info
         fixture_started: fixtureStarted,
         fixture_finished: fixtureFinishedAll,
-        fixture_finished_all: fixtureFinishedAll,
+        fixture_finished_all: nothingLeftToPlay,
         opponent: firstFixture.opponent ?? null,
         opponent_name: firstFixture.opponent_name ?? null,
         opponent_label: opponentLabel,
@@ -1538,22 +1513,16 @@ export class LeagueDataProcessor {
     // between the last final whistle and FPL's official processing (bonus +
     // autosubs, can take hours): all minutes are known then, so the projection
     // is exact. Once current_event_finished flips, the API picks are post-sub
-    // and authoritative, so the projection turns off.
-    let gwProcessed = true; // fail-safe: bez flaga = staro ponasanje
-    if (liveStatus.all_finished) {
-      try {
-        const gameStatus = await this.client.getGameStatus();
-        gwProcessed = gameStatus.current_event_finished === true;
-      } catch (e) {
-        console.error("Error fetching game status:", e.message);
-      }
-    }
+    // and authoritative, so the projection turns off. The picks can be fresher
+    // than that flag; the subs in them say the same.
+    const gwProcessed =
+      (liveStatus.all_finished && gwFinalized) || officialSubs.length > 0;
 
     let projectedSubs = [];
     if (
       lineupAvailable &&
       liveStatus.has_fixtures_scheduled &&
-      (!liveStatus.all_finished || !gwProcessed)
+      !gwProcessed
     ) {
       projectedSubs = this._projectAutosubs(startingXi, bench);
       for (const sub of projectedSubs) {
@@ -1603,7 +1572,8 @@ export class LeagueDataProcessor {
 
   /**
    * Projects FPL automatic substitutions during a live gameweek.
-   * A starter is OUT when all of his fixtures have finished with 0 minutes.
+   * A starter is OUT with 0 minutes when all of his fixtures have finished,
+   * or when his club has none this gameweek.
    * A bench player is eligible IN only if he already played (conservative -
    * no speculation about players whose match is still to come, so the
    * projection converges to the official result as fixtures complete).
@@ -1734,6 +1704,19 @@ export class LeagueDataProcessor {
   _calculateProvisionalBonus(livePoints, playersMap, fixturesByTeam) {
     const provisionalBonus = {};
 
+    // Live BPS is aggregated across the whole gameweek, so once a club's
+    // second match has started nobody can tell which match its BPS came from.
+    // Provisional bonus is then off for both clubs of its matches: ranking
+    // only the opponents would hand them points that are not theirs
+    // (confirmed bonus still shows once each fixture finalizes).
+    const mixedFixtures = new Set();
+    for (const teamFixtures of Object.values(fixturesByTeam)) {
+      const started = teamFixtures.filter((f) => f.started);
+      if (started.length > 1) {
+        started.forEach((f) => mixedFixtures.add(f.fixture_id));
+      }
+    }
+
     // Group all players by their fixture
     const playersByFixture = {};
 
@@ -1742,16 +1725,12 @@ export class LeagueDataProcessor {
       const playerInfo = playersMap[playerId];
       if (!playerInfo) continue;
 
-      // Live BPS is aggregated across the whole gameweek, so it can only be
-      // attributed to a fixture when exactly ONE of the team's fixtures has
-      // started. In a double gameweek with two started fixtures the
-      // provisional bonus is suppressed for that team's players (confirmed
-      // bonus still shows once each fixture finalizes).
       const startedFixtures = (fixturesByTeam[playerInfo.team] ?? []).filter(
         (f) => f.started
       );
       if (startedFixtures.length !== 1) continue;
       const fixtureId = startedFixtures[0].fixture_id;
+      if (mixedFixtures.has(fixtureId)) continue;
 
       // Only include players who have played (minutes > 0)
       const minutes = stats.minutes ?? 0;
@@ -1894,7 +1873,7 @@ export class LeagueDataProcessor {
     return {
       current_gw: currentGw,
       selected_gw: targetGw,
-      total_gws: 38,
+      total_gws: LAST_GAMEWEEK,
       schedule,
       deadlines: {
         gw_deadline: deadlineEvent?.deadline_time ?? null,

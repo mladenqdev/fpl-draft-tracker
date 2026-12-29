@@ -111,7 +111,7 @@ function detectLiveEvents(prev: Record<string, any>, payload: any): Ev[] {
         ;(csLost[team] ??= { opp: oppShort(p), team: p.team_name || team, names: [] }).names.push(p.name)
       }
       // Svaki naredni paran gol (2,4,...) -> -1 za GK/DEF.
-      if (b.goals_conceded >= 1 && Math.floor(p.goals_conceded / 2) > Math.floor(b.goals_conceded / 2)) {
+      if (Math.floor(p.goals_conceded / 2) > Math.floor(b.goals_conceded / 2)) {
         const e = (csDrop[team] ??= { opp: oppShort(p), team: p.team_name || team, names: [], conceded: p.goals_conceded })
         e.conceded = p.goals_conceded
         e.names.push(p.name)

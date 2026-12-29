@@ -1,0 +1,44 @@
+{
+  "source": "draft.premierleague.com/api element-summary/123 and bootstrap-static, recorded 2026-12-28 after gameweek 17, trimmed",
+  "player": {"id":123,"code":532529,"web_name":"Hinshelwood","first_name":"Jack","second_name":"Hinshelwood","element_type":3,"team":5,"status":"a","news":"","chance_of_playing_next_round":100,"form":"4.0","ep_next":null,"minutes":505,"starts":5,"goals_scored":5,"assists":0,"clean_sheets":4,"saves":0,"bonus":6,"expected_goals":"4.64","expected_assists":"0.42","expected_goal_involvements":"5.06","expected_goals_conceded":"5.87","defensive_contribution":34,"total_points":50},
+  "teams": [
+    {"id":3,"name":"Bournemouth","short_name":"BOU"},
+    {"id":4,"name":"Brentford","short_name":"BRE"},
+    {"id":5,"name":"Brighton","short_name":"BHA"},
+    {"id":11,"name":"Hull City","short_name":"HUL"},
+    {"id":15,"name":"Man City","short_name":"MCI"},
+    {"id":16,"name":"Man Utd","short_name":"MUN"},
+    {"id":17,"name":"Newcastle","short_name":"NEW"},
+    {"id":19,"name":"Spurs","short_name":"TOT"}
+  ],
+  "summary": {
+    "fixtures": [
+      {"event":18,"opponent":19,"is_home":false,"difficulty":3,"kickoff_time":"2026-12-29T19:30:00Z","started":false,"finished":false},
+      {"event":19,"opponent":16,"is_home":true,"difficulty":2,"kickoff_time":"2027-01-02T12:30:00Z","started":false,"finished":false},
+      {"event":20,"opponent":3,"is_home":true,"difficulty":3,"kickoff_time":"2027-01-05T19:30:00Z","started":false,"finished":false},
+      {"event":21,"opponent":4,"is_home":false,"difficulty":4,"kickoff_time":"2027-01-18T20:00:00Z","started":false,"finished":false},
+      {"event":22,"opponent":15,"is_home":true,"difficulty":4,"kickoff_time":"2027-01-23T20:00:00Z","started":false,"finished":false},
+      {"event":23,"opponent":17,"is_home":false,"difficulty":3,"kickoff_time":"2027-01-30T15:00:00Z","started":false,"finished":false},
+      {"event":24,"opponent":11,"is_home":true,"difficulty":3,"kickoff_time":"2027-02-06T15:00:00Z","started":false,"finished":false}
+    ],
+    "history": [
+      {"id":123,"event":1,"detail":"AVL (H) 4-0","minutes":63,"starts":1,"goals_scored":2,"assists":0,"clean_sheets":1,"saves":0,"bonus":3,"expected_goals":"1.41","expected_assists":"0.02","expected_goal_involvements":"1.43","expected_goals_conceded":"0.19","defensive_contribution":3,"total_points":16},
+      {"id":733,"event":2,"detail":"CHE (A) 4-3","minutes":0,"starts":0,"goals_scored":0,"assists":0,"clean_sheets":0,"saves":0,"bonus":0,"expected_goals":"0.00","expected_assists":"0.00","expected_goal_involvements":"0.00","expected_goals_conceded":"0.00","defensive_contribution":0,"total_points":0},
+      {"id":1625,"event":3,"detail":"LEE (H) 1-1","minutes":0,"starts":0,"goals_scored":0,"assists":0,"clean_sheets":0,"saves":0,"bonus":0,"expected_goals":"0.00","expected_assists":"0.00","expected_goal_involvements":"0.00","expected_goals_conceded":"0.00","defensive_contribution":0,"total_points":0},
+      {"id":2279,"event":4,"detail":"COV (A) 0-5","minutes":0,"starts":0,"goals_scored":0,"assists":0,"clean_sheets":0,"saves":0,"bonus":0,"expected_goals":"0.00","expected_assists":"0.00","expected_goal_involvements":"0.00","expected_goals_conceded":"0.00","defensive_contribution":0,"total_points":0},
+      {"id":2938,"event":5,"detail":"ARS (H) 3-0","minutes":0,"starts":0,"goals_scored":0,"assists":0,"clean_sheets":0,"saves":0,"bonus":0,"expected_goals":"0.00","expected_assists":"0.00","expected_goal_involvements":"0.00","expected_goals_conceded":"0.00","defensive_contribution":0,"total_points":0},
+      {"id":3605,"event":6,"detail":"SUN (A) 0-2","minutes":0,"starts":0,"goals_scored":0,"assists":0,"clean_sheets":0,"saves":0,"bonus":0,"expected_goals":"0.00","expected_assists":"0.00","expected_goal_involvements":"0.00","expected_goals_conceded":"0.00","defensive_contribution":0,"total_points":0},
+      {"id":4272,"event":7,"detail":"CRY (H) 5-0","minutes":19,"starts":0,"goals_scored":1,"assists":0,"clean_sheets":0,"saves":0,"bonus":0,"expected_goals":"0.92","expected_assists":"0.02","expected_goal_involvements":"0.94","expected_goals_conceded":"0.17","defensive_contribution":2,"total_points":6},
+      {"id":4940,"event":8,"detail":"LIV (A) 2-0","minutes":45,"starts":0,"goals_scored":0,"assists":0,"clean_sheets":0,"saves":0,"bonus":0,"expected_goals":"0.00","expected_assists":"0.02","expected_goal_involvements":"0.02","expected_goals_conceded":"0.43","defensive_contribution":3,"total_points":1},
+      {"id":5609,"event":9,"detail":"MCI (A) 0-1","minutes":18,"starts":0,"goals_scored":0,"assists":0,"clean_sheets":0,"saves":0,"bonus":0,"expected_goals":"0.14","expected_assists":"0.00","expected_goal_involvements":"0.14","expected_goals_conceded":"0.47","defensive_contribution":4,"total_points":1},
+      {"id":6279,"event":10,"detail":"BRE (H) 2-0","minutes":12,"starts":0,"goals_scored":0,"assists":0,"clean_sheets":0,"saves":0,"bonus":0,"expected_goals":"0.05","expected_assists":"0.01","expected_goal_involvements":"0.06","expected_goals_conceded":"0.38","defensive_contribution":1,"total_points":1},
+      {"id":6951,"event":11,"detail":"HUL (A) 2-0","minutes":23,"starts":0,"goals_scored":0,"assists":0,"clean_sheets":0,"saves":0,"bonus":0,"expected_goals":"0.00","expected_assists":"0.00","expected_goal_involvements":"0.00","expected_goals_conceded":"1.30","defensive_contribution":2,"total_points":1},
+      {"id":7625,"event":12,"detail":"NEW (H) 0-1","minutes":0,"starts":0,"goals_scored":0,"assists":0,"clean_sheets":0,"saves":0,"bonus":0,"expected_goals":"0.00","expected_assists":"0.00","expected_goal_involvements":"0.00","expected_goals_conceded":"0.00","defensive_contribution":0,"total_points":0},
+      {"id":8300,"event":13,"detail":"BOU (A) 0-0","minutes":79,"starts":1,"goals_scored":0,"assists":0,"clean_sheets":1,"saves":0,"bonus":0,"expected_goals":"0.13","expected_assists":"0.02","expected_goal_involvements":"0.15","expected_goals_conceded":"1.23","defensive_contribution":6,"total_points":3},
+      {"id":8977,"event":14,"detail":"NFO (A) 0-0","minutes":11,"starts":0,"goals_scored":0,"assists":0,"clean_sheets":0,"saves":0,"bonus":0,"expected_goals":"0.00","expected_assists":"0.00","expected_goal_involvements":"0.00","expected_goals_conceded":"0.17","defensive_contribution":3,"total_points":1},
+      {"id":9656,"event":15,"detail":"EVE (H) 2-1","minutes":72,"starts":1,"goals_scored":0,"assists":0,"clean_sheets":0,"saves":0,"bonus":0,"expected_goals":"0.63","expected_assists":"0.21","expected_goal_involvements":"0.84","expected_goals_conceded":"0.31","defensive_contribution":2,"total_points":2},
+      {"id":10339,"event":16,"detail":"IPS (H) 4-0","minutes":73,"starts":1,"goals_scored":0,"assists":0,"clean_sheets":1,"saves":0,"bonus":0,"expected_goals":"0.65","expected_assists":"0.08","expected_goal_involvements":"0.73","expected_goals_conceded":"0.91","defensive_contribution":2,"total_points":2},
+      {"id":11025,"event":17,"detail":"FUL (A) 0-4","minutes":90,"starts":1,"goals_scored":2,"assists":0,"clean_sheets":1,"saves":0,"bonus":3,"expected_goals":"0.71","expected_assists":"0.04","expected_goal_involvements":"0.75","expected_goals_conceded":"0.31","defensive_contribution":6,"total_points":16}
+    ]
+  }
+}

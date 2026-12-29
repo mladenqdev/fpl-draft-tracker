@@ -6,6 +6,31 @@ import axios from "axios";
 import { config } from "./config.js";
 import { cache, CACHE_TTL } from "./cache.js";
 
+// Finds the same player in the other FPL API. Their element ids differ, the
+// permanent player `code` is shared. Name and club only decide when a code is
+// missing: two namesakes at one club would be mixed up.
+export function createPlayerMatcher(players) {
+  const keyOf = (p) => `${(p.web_name ?? "").toLowerCase().trim()}|${p.team}`;
+  const byCode = new Map();
+  const byName = new Map();
+  const codelessByName = new Map();
+  for (const player of players) {
+    if (player.web_name && player.team) {
+      byName.set(keyOf(player), player);
+      if (player.code == null) codelessByName.set(keyOf(player), player);
+    }
+    if (player.code != null) byCode.set(player.code, player);
+  }
+  return (player) =>
+    player.code == null
+      ? byName.get(keyOf(player))
+      : byCode.get(player.code) ?? codelessByName.get(keyOf(player));
+}
+
+// Without it a request FPL never answers would stay in the cache as "on its
+// way" and every later one would wait for it, also after FPL is back
+const FPL_TIMEOUT_MS = 8000;
+
 export class FPLDraftClient {
   constructor() {
     this.baseUrl = config.API_BASE_URL;
@@ -13,6 +38,8 @@ export class FPLDraftClient {
 
     // Create axios instance with default config
     this.client = axios.create({
+      timeout: FPL_TIMEOUT_MS,
+      timeoutErrorMessage: "FPL did not answer in time. Try again in a minute.",
       headers: {
         "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
         Accept: "application/json",
@@ -23,10 +50,12 @@ export class FPLDraftClient {
   // One retry on failure: the FPL APIs throw occasional transient errors
   // (429 bursts, network blips), and during a live match a single failed
   // fetch would blank fixture/points data for a whole 30s cache cycle.
+  // Not after a timeout: the user has waited long enough.
   async _get(url) {
     try {
       return await this._fetchJson(url);
-    } catch {
+    } catch (e) {
+      if (e.code === "ECONNABORTED") throw e;
       await new Promise((resolve) => setTimeout(resolve, 300));
       return this._fetchJson(url);
     }
@@ -96,8 +125,10 @@ export class FPLDraftClient {
   // Past gameweeks are finalized and never change, so their live/lineup
   // payloads get a long TTL - the season-wide sweeps (bench, transactions)
   // would otherwise refetch ~38 gameweeks on every 6h recompute.
+  // Without the current gameweek the data counts as live, so that a failing
+  // /game does not stand in the way of the last good copy.
   async _pastGwTtl(eventId, liveTtl) {
-    const currentGw = await this.getCurrentGameweek();
+    const currentGw = await this.getCurrentGameweek().catch(() => 0);
     return currentGw > 0 && eventId < currentGw
       ? CACHE_TTL.FINISHED_GW
       : liveTtl;
@@ -114,9 +145,14 @@ export class FPLDraftClient {
     );
   }
 
+  // Kept per state of the season: once a gameweek starts or is finalized,
+  // histories loaded before that are not used again. Otherwise one manager's
+  // old copy could be ranked against another's fresh one, and cash is settled
+  // from those ranks.
   async getEntryHistory(entryId) {
+    const { current_gw, finished } = await this.getGameweekState();
     return cache.wrap(
-      `entry:${entryId}:history`,
+      `entry:${entryId}:history:gw${current_gw}:${finished ? "final" : "live"}`,
       async () => {
         return this._get(`${this.baseUrl}/entry/${entryId}/history`);
       },
@@ -124,33 +160,51 @@ export class FPLDraftClient {
     );
   }
 
-  async getGame() {
-    return cache.wrap(
-      "game:current",
-      async () => {
-        return this._get(`${this.baseUrl}/game`);
-      },
-      CACHE_TTL.GAMEWEEK_DATES
-    );
-  }
-
-  async getCurrentGameweek() {
-    const gameData = await this.getGame();
-    // null before the season's first deadline - nothing played yet
-    return gameData.current_event ?? 0;
-  }
-
-  // Same /game payload as getGame(), but under a 30s key: current_event_finished
-  // flips when FPL finalizes the GW (bonus + autosubs), and the 24h schedule
-  // cache would hold the stale value for a day.
+  // The only copy of /game, for 30 seconds: it changes at every deadline
+  // (current_event) and when FPL finalizes a gameweek (current_event_finished).
+  // Throws when FPL does not answer: Connect FPL decides from it what may be
+  // written to a real team.
   async getGameStatus() {
     return cache.wrap(
       "game:status",
       async () => {
-        return this._get(`${this.baseUrl}/game`);
+        const game = await this._get(`${this.baseUrl}/game`);
+        cache.set("game:last-good", game, CACHE_TTL.GAME_LAST_GOOD);
+        return game;
       },
       CACHE_TTL.LIVE_DATA
     );
+  }
+
+  // The current gameweek and whether FPL has finalized it, always out of one
+  // and the same answer: the two from answers of different age would settle a
+  // gameweek before its kickoff or take back a finalized one. While /game
+  // fails the last good answer is used; it can only be behind, never ahead.
+  async getGameweekState() {
+    const lastGood = cache.get("game:last-good");
+    let game;
+    if (lastGood && cache.get("game:unreachable")) {
+      game = lastGood;
+    } else {
+      try {
+        game = await this.getGameStatus();
+      } catch (e) {
+        if (!lastGood) throw e;
+        console.error("Current gameweek from the last good answer:", e.message);
+        // One attempt per 30 s; several lookups are made for every request
+        cache.set("game:unreachable", true, CACHE_TTL.LIVE_DATA);
+        game = lastGood;
+      }
+    }
+    return {
+      // null before the season's first deadline - nothing played yet
+      current_gw: game.current_event ?? 0,
+      finished: game.current_event_finished === true,
+    };
+  }
+
+  async getCurrentGameweek() {
+    return (await this.getGameweekState()).current_gw;
   }
 
   async getDeadlines() {
@@ -195,17 +249,15 @@ export class FPLDraftClient {
           const deadline = event.deadline_time;
 
           if (gwId && deadline) {
-            try {
-              const dt = new Date(deadline);
-              gameweekDates[gwId] = {
-                month: dt.toLocaleString("en-US", { month: "long" }),
-                monthNum: dt.getMonth() + 1,
-                year: dt.getFullYear(),
-                date: dt,
-              };
-            } catch (e) {
-              // Skip invalid dates
-            }
+            const dt = new Date(deadline);
+            if (Number.isNaN(dt.getTime())) continue;
+            // In UTC wherever the server runs: cash is settled per month
+            gameweekDates[gwId] = {
+              month: dt.toLocaleString("en-US", { month: "long", timeZone: "UTC" }),
+              monthNum: dt.getUTCMonth() + 1,
+              year: dt.getUTCFullYear(),
+              date: dt,
+            };
           }
         }
 
@@ -328,6 +380,7 @@ export class FPLDraftClient {
         {
           epNext: parseFloat(p.ep_next) || 0,
           epThis: parseFloat(p.ep_this) || 0,
+          code: p.code ?? null,
           webName: p.web_name ?? "",
           team: p.team,
           form: parseFloat(p.form) || 0,
@@ -395,19 +448,7 @@ export class FPLDraftClient {
         this.getFplBootstrap(),
       ]);
 
-    const fplPlayers = fplData.elements ?? [];
-
-    // Create a map: "web_name|team_id" -> FPL ID
-    // Using name + team makes it more unique (handles players with same name on different teams)
-    const keyToFplId = {};
-    for (const player of fplPlayers) {
-      const name = (player.web_name || "").toLowerCase().trim();
-      const team = player.team;
-      if (name && team) {
-        const key = `${name}|${team}`;
-        keyToFplId[key] = player.id;
-      }
-    }
+    const inMainGame = createPlayerMatcher(fplData.elements ?? []);
 
     // element_status.owner is the FPL entry_id (matches league_entries[].entry_id)
     const entryById = {};
@@ -432,9 +473,7 @@ export class FPLDraftClient {
       const draftPlayerInfo = draftPlayersMap[row.element];
       if (!draftPlayerInfo) continue;
 
-      const playerName = (draftPlayerInfo.web_name || "").toLowerCase().trim();
-      const key = `${playerName}|${draftPlayerInfo.team}`;
-      const fplId = keyToFplId[key];
+      const fplId = inMainGame(draftPlayerInfo)?.id;
 
       if (fplId) {
         ownedFplIds.add(fplId);

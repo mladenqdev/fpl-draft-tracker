@@ -4870,6 +4870,49 @@ body {
 .cash-cell.pos { color: var(--success); }
 .cash-cell.neg { color: var(--danger); }
 .cash-cell.zero { color: var(--text-muted); }
+.cash-cell.unavailable {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.cash-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.cash-notice.hidden {
+  display: none;
+}
+
+.cash-notice .btn,
+.load-error .btn {
+  flex-shrink: 0;
+  min-height: 40px;
+  padding: 8px 16px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  color: var(--text-primary);
+}
+
+.cash-notice .btn:disabled,
+.load-error .btn:disabled {
+  opacity: 0.5;
+}
+
+.load-error {
+  padding: 40px 20px;
+  text-align: center;
+}
+
+.load-error .empty-state {
+  padding: 0 0 16px;
+}
 
 .col-cash { width: 100px; text-align: right; }
 
@@ -4917,6 +4960,7 @@ body {
 }
 
 /* Guest leagues: cash and legacy are home-league agreements only */
+body.guest-league .cash-notice,
 body.guest-league .col-cash,
 body.guest-league .cash-cell {
   display: none;
@@ -5742,6 +5786,12 @@ button.fpl-picked {
 
 .scout-note {
   padding: 4px 16px 16px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.scout-table-note {
+  padding: 10px 16px 14px;
   color: var(--text-secondary);
   font-size: 12px;
 }

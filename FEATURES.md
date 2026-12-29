@@ -627,8 +627,8 @@ team, claim list or squad does not match what was sent, the route fails
 loudly instead of reporting success. Mode is `waivers` until
 `game.waivers_processed` turns true, then `free_agency` until the deadline;
 `closed` while FPL is processing or once the deadline has passed by the
-clock. Game state comes from `getGameStatus()` (30 second cache), never from
-the 24 hour `getGame()`.
+clock. Game state comes from `getGameStatus()` (30 second cache), which fails
+when FPL does not answer instead of falling back to the last good state.
 
 ## Storage
 
@@ -839,3 +839,165 @@ Standings > Season, with the records in their own card under it. Old
 - **Cleanup rule:** call `destroyRaceCharts(container)` before replacing markup
   that holds a chart, since each chart owns a document listener and a
   ResizeObserver.
+
+---
+
+# Tests
+
+Two suites, no dependency, no network, no reliance on the machine's date:
+
+- `npm test`: 1214 tests in `tests/*.test.mjs` on Node's built-in runner, then
+  `scripts/verify-autosubs.mjs`, which replays last season's substitutions and
+  must print ALL MATCH. About 6 seconds. Server code runs against a faked FPL,
+  `static/app.js` unchanged in `node:vm` on a small fake DOM, the service
+  worker and the push edge function in `node:vm`.
+- `npm run test:browser`: 133 tests in `tests/browser/` that drive the
+  installed Chrome. The real Express app runs in-process behind a made-up FPL
+  (a generated season, 3 managers, 17 gameweeks). About 37 seconds. Never run
+  two copies at the same time.
+
+Both need Node 22 or newer. The app itself runs on older versions, but the
+runner flags, type stripping and the WebSocket client do not. The browser suite
+also needs Chrome or Chromium in the usual place or in `CHROME_PATH`. Without
+it every browser test is reported as skipped and "BROWSER TESTS SKIPPED" goes
+to stderr; the exit code is still 0, so read the output.
+
+A test that never ends fails instead of hanging the run: `npm test` allows 30
+seconds per test and exits even if something was left open
+(`--test-timeout=30000 --test-force-exit`), browser tests have 60 seconds each.
+
+## The rule
+
+Every change ships with tests: a new feature with tests for its behaviour, a
+bug fix with a test that fails without the fix. If something cannot be tested
+with what the repo has, say so in the change's notes instead of leaving it
+silent. Both suites must pass before a commit.
+
+A bug that is found but not fixed at once goes in as a `{ todo: true }` test
+that asserts the CORRECT behaviour, with a comment saying what is wrong. Such
+tests are printed but do not fail the run. When the bug is fixed, remove the
+mark. There are none at the moment; `grep -rn "todo" tests` finds them.
+
+## How the pieces work (for whoever adds tests)
+
+- **Guards.** The npm scripts load `tests/helpers/env.mjs` and
+  `helpers/network.mjs` before every test file with `--import`, so a file that
+  forgets them is guarded too. The first removes this machine's settings and
+  points both local stores at a temp dir. The second answers axios from a fake,
+  refuses every other connection and every port except a free local one, and
+  fails the test a stray request happened in. Always run tests through npm.
+- **Server code** is loaded only with `importServer` from `env.mjs`.
+  `server/index.js` does not listen when `VERCEL=1`, and that also switches the
+  rate limiters on. `helpers/server-app.mjs` starts the whole app over HTTP in
+  front of a small league.
+- **FPL's bad days** are in `helpers/server-upstream.mjs`: `down` (503),
+  `updating` (the HTML page), `missing` (404) and `hanging` (no answer at all;
+  advance the clock and call `giveUp()`).
+- **The clock.** `helpers/clock.mjs` replaces `Date` and can be moved, which
+  also expires the cache. It does not move timers. The app's own fake clock in
+  `helpers/app.mjs` moves both.
+- **Golden data.** `static/legacy/2025-26.json` and
+  `scripts/fixtures/sweep-2025-26.json` are replayed through the processor and
+  compared with the stored season: story, draft, transactions, bench and all
+  114 entry-gameweeks of live scoring. Real are the lineups, minutes, points,
+  official substitutions and which clubs had no match or two (read out of the
+  minutes). Made up, because the capture has no fixtures and no BPS: who played
+  whom, and that every match is over with its bonus confirmed. So the replay
+  proves substitutions and totals, not provisional bonus or the hours during
+  matches; those have made-up cases in `live-team.test.mjs`.
+- **The frontend in Node.** `helpers/app.mjs` loads the real `static/app.js`
+  and `templates/index.html` into `helpers/mini-dom.mjs`. It reads the element
+  fields out of `init()` with a regex, so keep the
+  `this.x = document.getElementById("y")` style or update the helper
+  (`app-loader.test.mjs` guards it). Compare objects made by `app.js` through
+  `plain()`. The fake DOM has no layout, CSS, real focus or scrolling, and
+  throws on selectors it does not know.
+- **Chrome.** `helpers/browser.mjs` is the driver (DevTools Protocol, Node
+  built-ins only, no knowledge of the app); `helpers/browser-app.mjs` starts
+  the app and opens pages with a fixed `Date`, timezone Europe/Belgrade and
+  en-GB. Unexpected requests and errors in the page fail the test. Under mobile
+  emulation compare `scrollWidth` with the configured width, `innerWidth` grows
+  with content. On macOS a run wakes Google's updater, which is not ours.
+- `TEST_LOGS=1 npm test` shows the server's own log lines.
+
+## Coverage as of Dec 29, 2026
+
+| Part | Line coverage | How measured |
+| --- | --- | --- |
+| `server/` | 99.8% (every file 99.5% or more) | `NODE_V8_COVERAGE=<dir>`, a line counts when any copy of the file ran it |
+| `static/app.js` in Node | 99.7%, branches 94% | `node --import ./tests/helpers/env.mjs --import ./tests/helpers/network.mjs --test --experimental-test-coverage --test-coverage-include='static/app.js' tests/app-*.test.mjs` |
+| `static/app.js` in Chrome | 95.9% | Chrome's own data, `BROWSER_COVERAGE=<dir>`, merged the same way |
+| `static/sw.js`, push edge function | covered by behaviour, not measured | |
+
+- `npm run coverage` shows about 44% for the server. That is wrong: it counts
+  one copy of files the tests load several times (`fpl-link.js`, `index.js`).
+  Do not put a threshold on it.
+- Executed code is not a checked screen. The browser suite is what checks
+  screens.
+
+## Not covered, and cannot reasonably be
+
+- The real Premier League login and real FPL writes: the fakes prove our side
+  only and will not notice FPL changing its API.
+- Push delivery, the permission prompt, PWA install, pull to refresh and the
+  in-app browser copy and paste: they need a phone.
+- Vercel (routing, instances, its proxy) and the pg_cron jobs.
+- The SQL in `supabase/migrations`: needs a running Postgres.
+- CSS beyond overflow at 320, 412 and 1280 px and a few specific layouts.
+
+## Known risks, accepted
+
+- **The Cash table can be wrong for a few minutes after FPL finalizes a
+  gameweek.** FPL changes two things, the finished flag and every manager's
+  points, and nobody knows in which order. If the flag comes first, the month
+  (and the half-season or season pot) shows as settled from points that are
+  not final. It stays wrong until FPL updates the points, and then for up to 7
+  minutes more (measured worst case 418 seconds): a manager's points are kept
+  for 5 minutes and the table made from them for 2. The same limit holds when
+  one manager's points were loaded later than the others'. Nothing settles
+  before the flag, in any order (`cash-finalisation.test.mjs`).
+- Two server instances have caches of their own, so two phones can show
+  different cash for the same few minutes. An open page keeps the table it has:
+  Cash refreshes only when a league loads.
+- So **do not pay a month or a pot from the table right after a gameweek is
+  finalized**. Wait, reopen the app, and compare the points with FPL's own.
+- A hanging FPL is a timeout. A request gets 8 seconds and is not repeated,
+  then the last good answer or an error is shown. A page that needs several
+  answers one after the other can wait longer.
+- Scout team: when FPL no longer lists two players of a saved squad, the guess
+  of their positions is wrong in about 3% of combinations. That can change the
+  Scout team's score, no money.
+- Predictions still skip a manager, and In form a gameweek, that failed to
+  load, without saying so.
+- `_mergeFresherLiveStats` still matches players by name and club, not by code.
+  Namesakes at one club stay on the Draft feed.
+
+## What to check after a deploy
+
+- Function logs: no line with `ERR_ERL_` (the rate limiter complaining about
+  the proxy), and no storm of "Current gameweek from the last good answer" (a
+  few while FPL is down are normal).
+- `ratelimit-remaining` on `/api/config` counts down separately from two
+  networks, for example wifi and mobile data. `trust proxy` is 1 on Vercel only.
+- Installed apps reload exactly once on the first open after a deploy that
+  changes `CACHE_NAME`.
+- The Cash table around the next deadline (nothing may settle) and the next
+  finalization (compare with FPL).
+- The edge function `fpl-live-poll` is not part of the Vercel deploy. Deploy it
+  by hand after `supabase login` as mladjosq@gmail.com; until then the "Goal
+  conceded" fix is not live.
+
+## The reviews of Dec 28 and 29, 2026
+
+Two independent reviews went through the suites and the code. After them the
+gameweek and its finished flag always come from one answer, a partial load is
+an error instead of a cached result, double and blank gameweeks are scored
+right, a slow answer cannot land in another league, the caches behind Cash are
+short, requests to FPL have a timeout, and every deliberate break the reviewers
+found uncaught has a test.
+
+**Monthly points are all or nothing.** When one manager's points fail to load,
+`getMonthlyPoints` throws: ranking the others without him would show a wrong
+winner. Nothing partial is returned or cached. The frontend keeps the standings
+on screen, shows no cash, and explains why under the table and on the Monthly
+tab.

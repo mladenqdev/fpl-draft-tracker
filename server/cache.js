@@ -23,19 +23,22 @@ const CACHE_TTL = {
   FIXTURE_STATS: 30,      // 30 seconds - individual fixture stats
   STALE_FALLBACK: 3600,   // 1 hour - last-good copy served when an upstream fetch fails
   FINISHED_GW: 86400,     // 24 hours - live/lineup data of past gameweeks (immutable)
+  GAME_LAST_GOOD: 86400,  // 24 hours - last /game answer, used only while FPL refuses a new one
   
   // Player data
   PLAYER_DATA: 10800,     // 3 hours - player data with stats (updated weekly)
   ELEMENT_SUMMARY: 900,   // 15 minutes - one player's match log + upcoming fixtures
   
   // Entry data
-  ENTRY_HISTORY: 3600,    // 1 hour - per-GW points history for an entry
+  // These two decide how long the Cash table can be wrong after FPL finalizes
+  // a gameweek: nobody knows whether FPL updates the points or the status first
+  ENTRY_HISTORY: 300,     // 5 minutes - per-GW points history for an entry
+  MONTHLY_STATS: 120,     // 2 minutes - monthly breakdown (cash)
   ENTRY_EVENT: 30,        // 30 seconds - lineup/picks (polled by the live tab)
 
   // Heavy computations
   BENCH_POINTS: 21600,    // 6 hours - bench analysis (expensive, changes weekly)
   PREDICTIONS: 10800,     // 3 hours - team predictions (based on weekly EP data)
-  MONTHLY_STATS: 3600,    // 1 hour - monthly breakdown (historical data)
   SEASON_STORY: 3600,     // 1 hour - race chart + season records
   TRANSACTIONS_RAW: 3600, // 1 hour - raw waiver/free-agent transaction log
   TRANSACTIONS: 21600,    // 6 hours - transaction analysis (expensive, like bench)
@@ -128,7 +131,9 @@ class CacheManager {
    * @param {Function} fn - Async function to execute if cache miss
    * @param {number} ttl - Time to live in seconds
    * @param {object} [opts] - staleTtl: keep a last-good copy this many seconds
-   *                          and serve it when fn() throws (main key expired)
+   *                          and serve it when fn() throws (main key expired).
+   *                          cacheIf(result): return false to hand the result
+   *                          out without keeping it
    * @returns {Promise<any>} Cached or fresh data
    */
   async wrap(key, fn, ttl, opts = {}) {
@@ -147,6 +152,7 @@ class CacheManager {
     const promise = (async () => {
       try {
         const result = await fn();
+        if (opts.cacheIf && !opts.cacheIf(result)) return result;
         this.set(key, result, ttl);
         if (opts.staleTtl) {
           this.cache.set(`stale:${key}`, result, opts.staleTtl);

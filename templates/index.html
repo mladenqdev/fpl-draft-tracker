@@ -128,6 +128,7 @@
                   </tbody>
                 </table>
               </div>
+              <div class="cash-notice hidden" id="cashNotice" role="status"></div>
             </div>
 
             <div class="card race-card" id="raceCard">
@@ -445,16 +446,23 @@
             .register("/sw.js")
             .then((reg) => {
               console.log("Service Worker registered");
-              reg.update();
+              // Fails without a connection; the next start asks again
+              return reg.update().catch(() => {});
             })
             .catch((err) =>
               console.log("Service Worker registration failed:", err)
             );
         });
 
-        // A new SW took over (fresh deploy) - reload once to pick it up
+        // A new SW took over (fresh deploy) - reload once to pick it up. The
+        // very first one also takes over, with nothing old to replace
+        let hadController = !!navigator.serviceWorker.controller;
         let swRefreshed = false;
         navigator.serviceWorker.addEventListener("controllerchange", () => {
+          if (!hadController) {
+            hadController = true;
+            return;
+          }
           if (swRefreshed) return;
           swRefreshed = true;
           window.location.reload();

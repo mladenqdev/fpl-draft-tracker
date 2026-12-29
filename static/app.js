@@ -78,21 +78,21 @@ class RaceChart {
     this.state = state;
     this.preferredEntry = preferredEntry;
     this.escapeHtml = escapeHtml;
-    this.gws = data.gws;
+    this.gws = data.gws.map(Number);
     this.toggleEl = root.querySelector(".race-toggle");
     this.bodyEl = root.querySelector(".race-body");
 
     // Color follows the entry id order, not the array order, so a manager
     // keeps one color although monthly entries arrive sorted by rank.
-    const ids = data.series.map((s) => s.entry_id).sort((a, b) => a - b);
+    const ids = data.series.map((s) => Number(s.entry_id)).sort((a, b) => a - b);
     const last = this.gws.length - 1;
     this.series = data.series
       .map((s) => ({
-        id: s.entry_id,
+        id: Number(s.entry_id),
         name: s.entry_name,
         initials: RaceChart.initials(s.manager || s.entry_name),
-        color: RACE_COLORS[ids.indexOf(s.entry_id) % RACE_COLORS.length],
-        total: s.cumulative,
+        color: RACE_COLORS[ids.indexOf(Number(s.entry_id)) % RACE_COLORS.length],
+        total: s.cumulative.map(Number),
         gap: this.gws.map(
           (_, i) =>
             s.cumulative[i] - Math.max(...data.series.map((o) => o.cumulative[i]))
@@ -526,6 +526,9 @@ class RaceChart {
 class FPLDraftApp {
   constructor() {
     this.leagueId = null;
+    // Replaced whenever a league is opened, so that a slow answer can tell it
+    // was asked for on behalf of the league before
+    this.leagueSession = {};
     // The server-configured league is the "home" league: cash + legacy are
     // agreements specific to it and hide for any other (guest) league
     this.homeLeagueId = "";
@@ -535,6 +538,7 @@ class FPLDraftApp {
     this.currentStatsSubTab = "playerdata";
     this.standingsData = null;
     this.monthlyData = null;
+    this.monthlyError = null;
     this.benchData = null;
     this.benchDataLoaded = false;
     this.inFormData = null;
@@ -560,7 +564,7 @@ class FPLDraftApp {
     this.playerData = null;
     this.playerDataFilter = "available";
     this.playerSortBy = "ep_next";
-    this.playerPositionFilters = [];
+    this.playerPositionFilters = ["GK", "DEF", "MID", "FWD"];
     // Temporary filter state (for modal)
     this.tempPlayerSortBy = "ep_next";
     this.tempPlayerPositionFilters = ["GK", "DEF", "MID", "FWD"];
@@ -570,6 +574,7 @@ class FPLDraftApp {
     this.gamesData = null;
     this.selectedGw = null;
     this.gamesCache = {};
+    this.gamesRequest = 0;
 
     // Live tab state
     this.liveData = null;
@@ -577,6 +582,8 @@ class FPLDraftApp {
     this.livePollTimer = null;
     this.livePollIsInterval = false;
     this.lastLivePoints = {};
+    // Counts loads and refreshes alike: only the answer to the newest applies
+    this.liveRequest = 0;
 
     // Live tab segments (Pick team / Waivers need a linked FPL account,
     // Scout team does not)
@@ -599,6 +606,7 @@ class FPLDraftApp {
     this.leagueName = document.getElementById("leagueName");
     this.currentGw = document.getElementById("currentGw");
     this.standingsBody = document.getElementById("standingsBody");
+    this.cashNotice = document.getElementById("cashNotice");
     this.monthlyContainer = document.getElementById("monthlyContainer");
     this.legacyContainer = document.getElementById("legacyContainer");
     this.benchStatsContainer = document.getElementById("benchStatsContainer");
@@ -807,8 +815,7 @@ class FPLDraftApp {
   // Marks an element as a way into the player card. `ref` is "id:<Draft
   // element id>" or "code:<permanent player code>".
   playerCardAttrs(ref, { code, name, position, team }) {
-    const attr = (value) =>
-      this.escapeHtml(String(value ?? "")).replace(/"/g, "&quot;");
+    const attr = (value) => this.escapeAttr(value);
     return `data-card-ref="${attr(ref)}" data-card-code="${attr(code)}" data-card-name="${attr(name)}" data-card-pos="${attr(position)}" data-card-team="${attr(team)}" role="button" tabindex="0" aria-haspopup="dialog"`;
   }
 
@@ -826,6 +833,7 @@ class FPLDraftApp {
           status: "a",
         },
         opener: `[data-card-ref="${el.dataset.cardRef}"]`,
+        openerEl: el,
       });
     };
     document.addEventListener("click", (e) => {
@@ -879,16 +887,22 @@ class FPLDraftApp {
     this.playerModal.classList.add("hidden");
     document.documentElement.classList.remove("player-modal-open");
     if (!this.playerCard) return;
-    const { opener } = this.playerCard;
+    const { opener, openerEl, openerView } = this.playerCard;
     this.playerCard = null;
-    // Looked up again because the list may have been re-rendered meanwhile
-    document.querySelector(opener)?.focus({ preventScroll: true });
+    // Looked up again only when the list was re-rendered meanwhile, and in the
+    // same view: other tabs may list the same player
+    const target = openerEl?.isConnected
+      ? openerEl
+      : (openerView ?? document).querySelector(opener);
+    target?.focus({ preventScroll: true });
   }
 
   renderPlayerModalContent(player) {
     const jerseyPath = this.getJerseyPath(player.team, player.position);
     const jerseyHtml = jerseyPath
-      ? `<img src="${jerseyPath}" alt="${player.team}" class="jersey-img" onerror="this.style.display='none';this.nextElementSibling.style.display='block';"><div class="jersey-fallback" style="display:none;">${this.renderFallbackJersey(
+      ? `<img src="${this.escapeAttr(jerseyPath)}" alt="${this.escapeAttr(
+          player.team
+        )}" class="jersey-img" onerror="this.style.display='none';this.nextElementSibling.style.display='block';"><div class="jersey-fallback" style="display:none;">${this.renderFallbackJersey(
           player.team_color
         )}</div>`
       : this.renderFallbackJersey(player.team_color);
@@ -1034,7 +1048,7 @@ class FPLDraftApp {
         (s) => `
         <div class="modal-stat-item">
           <span class="modal-stat-label">${s.label}</span>
-          <span class="modal-stat-value ${s.class || ""}">${s.value}</span>
+          <span class="modal-stat-value ${s.class || ""}">${this.escapeHtml(s.value)}</span>
         </div>
       `
       )
@@ -1045,9 +1059,9 @@ class FPLDraftApp {
         <div class="modal-player-jersey">${photoHtml}</div>
         <div class="modal-player-info">
           <h3>${this.escapeHtml(player.full_name || player.name)}</h3>
-          <div class="modal-player-meta">${player.position} · ${
-      player.team_name || player.team
-    }</div>
+          <div class="modal-player-meta">${this.escapeHtml(
+            player.position
+          )} · ${this.escapeHtml(player.team_name || player.team)}</div>
         </div>
       </div>
       ${
@@ -1058,14 +1072,14 @@ class FPLDraftApp {
           : ""
       }
       <div class="modal-player-points">
-        <div class="points-value">${player.points}</div>
+        <div class="points-value">${this.escapeHtml(player.points)}</div>
         <div class="points-label">Points${
-          player.multiplier > 1 ? ` (×${player.multiplier})` : ""
+          player.multiplier > 1 ? ` (×${Number(player.multiplier)})` : ""
         }</div>
       </div>
       <div class="modal-stat-item full-width" style="margin-bottom: 12px;">
-        <span class="modal-stat-label">vs ${opponent}</span>
-        <span class="modal-stat-value">${matchStatus}</span>
+        <span class="modal-stat-label">vs ${this.escapeHtml(opponent)}</span>
+        <span class="modal-stat-value">${this.escapeHtml(matchStatus)}</span>
       </div>
       <div class="modal-stats-grid">
         ${statsHtml}
@@ -1085,7 +1099,10 @@ class FPLDraftApp {
   }
 
   restoreTabFromUrl(visualOnly = false) {
-    const hash = window.location.hash.slice(1); // Remove #
+    // The app opens on the season table when the address names no tab, so
+    // that is where going back to such an address leads
+    const hash =
+      window.location.hash.slice(1) || (visualOnly ? "" : "standings/season");
     if (!hash) return;
 
     const parts = hash.split("/");
@@ -1218,6 +1235,11 @@ class FPLDraftApp {
     try {
       const response = await fetch("/api/config");
       const config = await response.json();
+      if (!response.ok) {
+        // Read as settings, an error body would make every league the home one
+        this.showError(this.serverMessage(config) || "The app could not start");
+        return;
+      }
       this.homeLeagueId = String(config.home_league_id ?? config.league_id ?? "");
       this.vapidPublicKey = config.vapid_public_key || "";
       this.pushBackendEnabled = !!config.push_enabled;
@@ -1319,7 +1341,7 @@ class FPLDraftApp {
         return `
         <button class="league-chip ${
           c.id === this.leagueId ? "active" : ""
-        }" data-league-id="${this.escapeHtml(c.id)}">
+        }" data-league-id="${this.escapeAttr(c.id)}">
           ${this.escapeHtml(c.name ?? `League ${c.id}`)}${
           removable
             ? '<span class="chip-remove" title="Remove league">×</span>'
@@ -1364,50 +1386,17 @@ class FPLDraftApp {
       return;
     }
 
-    this.leagueId = leagueId;
     // Newer load wins: a slower response for a previously selected league
     // must not overwrite this one's data (chip switching)
     const loadSeq = (this._leagueLoadSeq = (this._leagueLoadSeq ?? 0) + 1);
     document.getElementById("leagueChooser")?.classList.add("hidden");
     document.body.classList.remove("choosing-league");
 
-    this.isHomeLeague =
-      !this.homeLeagueId || leagueId === this.homeLeagueId;
-    document.body.classList.toggle("guest-league", !this.isHomeLeague);
-    // Legacy is home-league only; bounce guests onto Season
-    if (!this.isHomeLeague && this.currentStandingsSubTab === "legacy") {
-      this.switchStandingsSubTab("season");
-    }
-    if (!this.isHomeLeague) {
-      // Pick team, Waivers and Scout team are home-league only too
-      if (this.currentLiveSubTab !== "live") {
-        this.currentLiveSubTab = "live";
-        if (this.currentTab === "live") {
-          history.replaceState(null, "", "#live");
-        }
-      }
-      this.syncFplLink();
-    }
-
-    // Reset stats data when loading new league
-    this.benchData = null;
-    this.benchDataLoaded = false;
-    this.predictionsData = null;
-    this.predictionsDataLoaded = false;
-    this.draftData = null;
-    this.draftDataLoaded = false;
-    this.raceData = null;
-    this.raceDataLoaded = false;
-    this.raceLoad = null;
-    this.destroyRaceCharts(this.raceCard);
-    this.raceRecordsCard.classList.add("hidden");
-    this.liveRaceState.highlight = null;
-    this.transfersData = null;
-    this.transfersDataLoaded = false;
-    this.transfersManagerFilter = null;
-    this.playerDataCache = {}; // Clear player data cache
-    this.playerCardCache = {};
-    this.scoutTeam = {};
+    // With a league on screen nothing changes until the new one is here: when
+    // it fails to load, the old one stays, complete. Without one the tabs get
+    // the id at once, they may load even if the standings do not.
+    const isSwitch = !!this.standingsData;
+    if (!isSwitch) this.enterLeague(leagueId);
 
     this.showLoading(true);
 
@@ -1424,9 +1413,9 @@ class FPLDraftApp {
       // (e.g. "FPL is updating" during the yearly reset)
       if (!infoRes.ok || !standingsRes.ok) {
         const failed = standingsRes.ok ? infoRes : standingsRes;
-        const body = await failed.json().catch(() => ({}));
+        const body = await failed.json().catch(() => null);
         throw new Error(
-          body.error ||
+          this.serverMessage(body) ||
             "Failed to load league data. Check if the league ID is correct."
         );
       }
@@ -1434,11 +1423,17 @@ class FPLDraftApp {
       const [info, standings, monthly, gwData] = await Promise.all([
         infoRes.json(),
         standingsRes.json(),
-        monthlyRes.json(),
+        this.readMonthly(monthlyRes),
         gwRes.json(),
       ]);
 
       if (loadSeq !== this._leagueLoadSeq) return;
+      if (!Array.isArray(standings)) {
+        throw new Error(
+          this.serverMessage(standings) || "Failed to load league data."
+        );
+      }
+      if (isSwitch) this.enterLeague(leagueId);
 
       // Update UI
       this.leagueName.textContent = info.name;
@@ -1454,7 +1449,10 @@ class FPLDraftApp {
       this.renderLeagueChips();
 
       this.standingsData = standings;
-      this.monthlyData = monthly;
+      Object.assign(this, monthly);
+      if (!standings.some((e) => e.entry_id === this.liveEntryId)) {
+        this.liveEntryId = null;
+      }
 
       this.renderStandings();
       this.renderMonthly();
@@ -1472,6 +1470,78 @@ class FPLDraftApp {
         this.loadCurrentTabData();
       }
     }
+  }
+
+  // Points the app at a league and drops everything that belonged to the one
+  // before, answers still on their way included
+  enterLeague(leagueId) {
+    this.leagueId = leagueId;
+    this.leagueSession = {};
+    this.isHomeLeague = !this.homeLeagueId || leagueId === this.homeLeagueId;
+
+    this.benchData = null;
+    this.benchDataLoaded = false;
+    this.predictionsData = null;
+    this.predictionsDataLoaded = false;
+    this.draftData = null;
+    this.draftDataLoaded = false;
+    this.raceData = null;
+    this.raceDataLoaded = false;
+    this.raceLoad = null;
+    this.destroyRaceCharts(this.raceCard);
+    this.raceRecordsCard.classList.add("hidden");
+    this.liveRaceState.highlight = null;
+    this.transfersData = null;
+    this.transfersDataLoaded = false;
+    this.transfersManagerFilter = null;
+    this.playerData = null;
+    this.playerDataCache = {};
+    this.playerCardCache = {};
+    this.scoutTeam = {};
+    this.stopLivePolling();
+    this.liveRequest++;
+    this.liveData = null;
+    this.lastLivePoints = {};
+
+    document.body.classList.toggle("guest-league", !this.isHomeLeague);
+    if (this.isHomeLeague) return;
+    // Legacy is home-league only; bounce guests onto Season
+    if (this.currentStandingsSubTab === "legacy") {
+      this.switchStandingsSubTab("season");
+    }
+    // Pick team, Waivers and Scout team are home-league only too
+    if (this.currentLiveSubTab !== "live") {
+      this.currentLiveSubTab = "live";
+      if (this.currentTab === "live") {
+        history.replaceState(null, "", "#live");
+      }
+    }
+    this.syncFplLink();
+  }
+
+  // The monthly points, or why there are none. Without them the standings
+  // still show, with no cash: an error body must never be read as months.
+  async readMonthly(response) {
+    const body = await response?.json().catch(() => null);
+    const monthlyData = response?.ok && Array.isArray(body) ? body : null;
+    return {
+      monthlyData,
+      monthlyError: monthlyData
+        ? null
+        : this.serverMessage(body) || "Monthly points could not be loaded.",
+    };
+  }
+
+  async reloadMonthly() {
+    const session = this.leagueSession;
+    const response = await fetch(`/api/league/${this.leagueId}/monthly`).catch(
+      () => null
+    );
+    const monthly = await this.readMonthly(response);
+    if (session !== this.leagueSession) return;
+    Object.assign(this, monthly);
+    this.renderStandings();
+    this.renderMonthly();
   }
 
   loadCurrentTabData() {
@@ -1525,19 +1595,52 @@ class FPLDraftApp {
     }
   }
 
+  // Our routes answer { error: "..." }; the hosting platform puts an object there
+  serverMessage(body) {
+    return typeof body?.error === "string" ? body.error : "";
+  }
+
+  // GET that only ever returns data: a refusal, an error body whatever its
+  // status, and a page instead of JSON all throw, with the server's reason if
+  // it gave one
+  async fetchJson(url) {
+    const response = await fetch(url);
+    const body = await response.json().catch(() => null);
+    if (!response.ok || !body || body.error) {
+      throw new Error(this.serverMessage(body));
+    }
+    return body;
+  }
+
+  showLoadError(container, label, reason, retry) {
+    container.innerHTML = `
+      <div class="load-error">
+        <p class="empty-state error-state" role="alert">${this.escapeHtml(
+          reason ? `${label}: ${reason}` : label
+        )}</p>
+        <button class="btn" type="button">Try again</button>
+      </div>
+    `;
+    container.querySelector("button").addEventListener("click", (e) => {
+      e.currentTarget.disabled = true;
+      retry();
+    });
+  }
+
   // Shared shape of the tab loaders: spinner into the container, one GET,
-  // hand the payload to onData, and on any failure an error state in the
-  // same container. `httpError` overrides the message thrown for a non-ok
-  // response (defaults to errorLabel). The caller keeps its own
+  // hand the payload to onData, and on any failure an error with a way to
+  // `retry` in the same container. An answer for a league that has been left
+  // is dropped, unless isCurrent says otherwise. The caller keeps its own
   // already-loaded guard, so this always fetches.
   async _fetchTabData({
     container,
     loadingText,
     url,
     errorLabel,
-    httpError,
     onData,
-    isCurrent = () => true,
+    retry,
+    session = this.leagueSession,
+    isCurrent = () => session === this.leagueSession,
   }) {
     container.innerHTML = `
       <div class="loading-stats">
@@ -1547,18 +1650,11 @@ class FPLDraftApp {
     `;
 
     try {
-      const response = await fetch(url);
-      if (!response.ok) {
-        throw new Error(httpError ? httpError(response) : errorLabel);
-      }
-
-      const data = await response.json();
+      const data = await this.fetchJson(url);
       if (isCurrent()) onData(data);
     } catch (error) {
       if (!isCurrent()) return;
-      container.innerHTML = `
-        <p class="empty-state error-state">${errorLabel}: ${error.message}</p>
-      `;
+      this.showLoadError(container, errorLabel, error.message, retry);
     }
   }
 
@@ -1570,10 +1666,11 @@ class FPLDraftApp {
       loadingText: "Loading bench statistics... This may take a moment.",
       url: `/api/league/${this.leagueId}/bench`,
       errorLabel: "Failed to load bench statistics",
+      retry: () => this.loadBenchData(),
       onData: (data) => {
         this.benchData = data;
-        this.benchDataLoaded = true;
         this.renderBenchStats();
+        this.benchDataLoaded = true;
       },
     });
   }
@@ -1586,10 +1683,11 @@ class FPLDraftApp {
       loadingText: "Loading draft recap...",
       url: `/api/league/${this.leagueId}/draft`,
       errorLabel: "Failed to load draft recap",
+      retry: () => this.loadDraftData(),
       onData: (data) => {
         this.draftData = data;
-        this.draftDataLoaded = true;
         this.renderDraftRecap();
+        this.draftDataLoaded = true;
       },
     });
   }
@@ -1638,7 +1736,7 @@ class FPLDraftApp {
         <div class="draft-summary-card">
           <div class="draft-summary-label">💎💀 Steals & Busts</div>
           <div class="draft-summary-detail">
-            Unlock after GW${draftData.hindsight_from_gw} — once enough of
+            Unlock after GW${Number(draftData.hindsight_from_gw)} — once enough of
             the season has been played to judge the picks
           </div>
         </div>`
@@ -1653,8 +1751,8 @@ class FPLDraftApp {
             topSteal.name
           )}</div>
           <div class="draft-summary-detail">
-            Pick #${topSteal.pick} → finished #${topSteal.points_rank} of all
-            drafted players (${topSteal.season_points} pts) — ${this.escapeHtml(
+            Pick #${Number(topSteal.pick)} → finished #${Number(topSteal.points_rank)} of all
+            drafted players (${this.escapeHtml(topSteal.season_points)} pts) — ${this.escapeHtml(
                 topSteal.manager
               )}
           </div>
@@ -1670,10 +1768,10 @@ class FPLDraftApp {
             topBust.name
           )}</div>
           <div class="draft-summary-detail">
-            Pick #${topBust.pick} → finished #${topBust.points_rank} of ${
+            Pick #${Number(topBust.pick)} → finished #${Number(topBust.points_rank)} of ${
                 rounds.length * managers.length
               } drafted
-            (${topBust.season_points} pts) — ${this.escapeHtml(
+            (${this.escapeHtml(topBust.season_points)} pts) — ${this.escapeHtml(
                 topBust.manager
               )}
           </div>
@@ -1689,9 +1787,7 @@ class FPLDraftApp {
             ${managers
               .map(
                 (m) =>
-                  `${this.escapeHtml(m.manager.split(" ")[0])}: ${
-                    m.total_drafted_points
-                  }`
+                  `${this.escapeHtml(m.manager.split(" ")[0])}: ${this.escapeHtml(m.total_drafted_points)}`
               )
               .join(" · ")} pts from drafted players
           </div>
@@ -1733,18 +1829,18 @@ class FPLDraftApp {
               : "";
 
             return `
-              <div class="draft-cell ${cellClass}" title="Pick #${pick.pick}">
+              <div class="draft-cell ${cellClass}" title="Pick #${Number(pick.pick)}">
                 <span class="draft-pick-name">${this.escapeHtml(
                   pick.name
                 )} ${markers}</span>
                 <span class="draft-pick-meta">
-                  <span class="ep-pos pos-${pick.position.toLowerCase()}">${
+                  <span class="ep-pos ${this.posClass(pick.position)}">${this.escapeHtml(
               pick.position
-            }</span>
-                  <span class="draft-pick-team">${pick.team}</span>
+            )}</span>
+                  <span class="draft-pick-team">${this.escapeHtml(pick.team)}</span>
                   ${
                     seasonStarted
-                      ? `<span class="draft-pick-pts">${pick.season_points} pts</span>`
+                      ? `<span class="draft-pick-pts">${this.escapeHtml(pick.season_points)} pts</span>`
                       : ""
                   }
                 </span>
@@ -1753,7 +1849,7 @@ class FPLDraftApp {
           .join("");
 
         return `
-          <div class="draft-round-divider">Round ${roundData.round}</div>
+          <div class="draft-round-divider">Round ${Number(roundData.round)}</div>
           ${cells}
         `;
       })
@@ -1784,11 +1880,12 @@ class FPLDraftApp {
       loadingText: "Loading season race...",
       url: `/api/league/${this.leagueId}/story`,
       errorLabel: "Failed to load season race",
+      retry: () => this.loadRaceData(),
       isCurrent: () => this.raceLoad === load,
       onData: (data) => {
         this.raceData = data;
-        this.raceDataLoaded = true;
         this.renderRace();
+        this.raceDataLoaded = true;
       },
     });
 
@@ -1925,10 +2022,11 @@ class FPLDraftApp {
       loadingText: "Loading transfer history... This may take a moment.",
       url: `/api/league/${this.leagueId}/transactions`,
       errorLabel: "Failed to load transfer history",
+      retry: () => this.loadTransfersData(),
       onData: (data) => {
         this.transfersData = data;
-        this.transfersDataLoaded = true;
         this.renderTransfers();
+        this.transfersDataLoaded = true;
       },
     });
   }
@@ -1952,9 +2050,9 @@ class FPLDraftApp {
             bestPickup.player_in.name
           )}</div>
           <div class="draft-summary-detail">
-            +${bestPickup.net_gain} pts vs ${this.escapeHtml(
+            +${Number(bestPickup.net_gain)} pts vs ${this.escapeHtml(
                 bestPickup.player_out.name
-              )} (GW${bestPickup.start_gw}–${bestPickup.end_gw}) — ${this.escapeHtml(
+              )} (GW${Number(bestPickup.start_gw)}–${Number(bestPickup.end_gw)}) — ${this.escapeHtml(
                 bestPickup.manager
               )}
           </div>
@@ -1970,9 +2068,9 @@ class FPLDraftApp {
             worstDrop.player_out.name
           )}</div>
           <div class="draft-summary-detail">
-            ${worstDrop.points_after_drop} pts after being dropped in GW${
+            ${Number(worstDrop.points_after_drop)} pts after being dropped in GW${Number(
                 worstDrop.gw
-              } — ${this.escapeHtml(worstDrop.manager)}
+              )} — ${this.escapeHtml(worstDrop.manager)}
           </div>
         </div>`
             : ""
@@ -1986,9 +2084,7 @@ class FPLDraftApp {
             ${managers
               .map(
                 (m) =>
-                  `${this.escapeHtml(m.manager.split(" ")[0])}: ${
-                    m.total_moves
-                  }`
+                  `${this.escapeHtml(m.manager.split(" ")[0])}: ${Number(m.total_moves)}`
               )
               .join(" · ")} moves
           </div>
@@ -2016,16 +2112,16 @@ class FPLDraftApp {
                 <td><div class="team-name">${this.escapeHtml(
                   m.manager
                 )}</div></td>
-                <td class="col-num">${m.total_moves}</td>
-                <td class="col-num">${m.accepted}</td>
+                <td class="col-num">${Number(m.total_moves)}</td>
+                <td class="col-num">${Number(m.accepted)}</td>
                 <td class="col-num">${
                   m.waiver_success_rate !== null
-                    ? m.waiver_success_rate + "%"
+                    ? this.escapeHtml(m.waiver_success_rate) + "%"
                     : "—"
                 }</td>
                 <td class="col-num net-gain ${
                   m.total_net_gain >= 0 ? "positive" : "negative"
-                }">${m.total_net_gain >= 0 ? "+" : ""}${m.total_net_gain}</td>
+                }">${m.total_net_gain >= 0 ? "+" : ""}${Number(m.total_net_gain)}</td>
               </tr>`
               )
               .join("")}
@@ -2056,7 +2152,7 @@ class FPLDraftApp {
             (m) => `
           <button class="filter-chip ${
             this.transfersManagerFilter === m.entry_id ? "active" : ""
-          }" data-manager-filter="${m.entry_id}">${this.escapeHtml(
+          }" data-manager-filter="${Number(m.entry_id)}">${this.escapeHtml(
               m.manager.split(" ")[0]
             )}</button>`
           )
@@ -2113,7 +2209,7 @@ class FPLDraftApp {
       .map(
         (group) => `
       <div class="transfer-gw-group">
-        <div class="transfer-gw-header">Gameweek ${group.gw}</div>
+        <div class="transfer-gw-header">Gameweek ${Number(group.gw)}</div>
         ${group.items
           .map(
             (t) => `
@@ -2130,7 +2226,7 @@ class FPLDraftApp {
                   ? t.net_gain !== null
                     ? `<span class="net-gain ${
                         t.net_gain >= 0 ? "positive" : "negative"
-                      }">${t.net_gain >= 0 ? "+" : ""}${t.net_gain}</span>`
+                      }">${t.net_gain >= 0 ? "+" : ""}${Number(t.net_gain)}</span>`
                     : ""
                   : '<span class="transfer-denied-label">Denied</span>'
               }
@@ -2138,14 +2234,14 @@ class FPLDraftApp {
             <div class="transfer-moves">
               <span class="transfer-in" ${this.playerCardAttrs(`id:${t.player_in.id}`, t.player_in)}>⬆ ${this.escapeHtml(
                 t.player_in.name
-              )} <span class="transfer-player-meta">${
+              )} <span class="transfer-player-meta">${this.escapeHtml(
               t.player_in.position
-            } · ${t.player_in.team}</span></span>
+            )} · ${this.escapeHtml(t.player_in.team)}</span></span>
               <span class="transfer-out" ${this.playerCardAttrs(`id:${t.player_out.id}`, t.player_out)}>⬇ ${this.escapeHtml(
                 t.player_out.name
-              )} <span class="transfer-player-meta">${
+              )} <span class="transfer-player-meta">${this.escapeHtml(
               t.player_out.position
-            } · ${t.player_out.team}</span></span>
+            )} · ${this.escapeHtml(t.player_out.team)}</span></span>
             </div>
           </div>`
           )
@@ -2163,21 +2259,27 @@ class FPLDraftApp {
     }
 
     const seasonCash = this.computeSeasonCash();
+    this.renderCashNotice();
 
     this.standingsBody.innerHTML = this.standingsData
       .map((entry) => {
         const movementIcon = this.getMovementIcon(entry.movement);
         const rankClass = this.rankClass(entry.rank);
         const cash = seasonCash[entry.entry_id] ?? 0;
+        const cashCell = this.monthlyError
+          ? '<td class="cash-cell unavailable">n/a</td>'
+          : `<td class="cash-cell ${this.cashClass(cash)}">${this.formatCash(
+              cash
+            )}</td>`;
 
         return `
                 <tr class="${rankClass}">
                     <td>
                         <div class="rank-cell">
-                            <span class="rank-number">${entry.rank}</span>
-                            <span class="movement ${
+                            <span class="rank-number">${Number(entry.rank)}</span>
+                            <span class="movement ${this.escapeAttr(
                               entry.movement
-                            }">${movementIcon}</span>
+                            )}">${movementIcon}</span>
                         </div>
                     </td>
                     <td>
@@ -2190,15 +2292,27 @@ class FPLDraftApp {
                           entry.player_name
                         )}</div>
                     </td>
-                    <td class="gw-points">${entry.gw_points}</td>
-                    <td class="total-points">${entry.total_points}</td>
-                    <td class="cash-cell ${this.cashClass(
-                      cash
-                    )}">${this.formatCash(cash)}</td>
+                    <td class="gw-points">${this.escapeHtml(entry.gw_points)}</td>
+                    <td class="total-points">${this.escapeHtml(entry.total_points)}</td>
+                    ${cashCell}
                 </tr>
             `;
       })
       .join("");
+  }
+
+  // Under the season table: without it a missing sum would pass for a zero
+  renderCashNotice() {
+    if (!this.cashNotice) return;
+    this.cashNotice.classList.toggle("hidden", !this.monthlyError);
+    this.cashNotice.innerHTML = this.monthlyError
+      ? `<span>Cash is unavailable: the monthly points did not load.</span>
+        <button class="btn" type="button">Try again</button>`
+      : "";
+    this.cashNotice.querySelector("button")?.addEventListener("click", (e) => {
+      e.currentTarget.disabled = true;
+      this.reloadMonthly();
+    });
   }
 
   computeSeasonCash() {
@@ -2273,7 +2387,7 @@ class FPLDraftApp {
   }
 
   rankClass(rank) {
-    return rank <= 3 ? `rank-${rank}` : "";
+    return rank <= 3 ? `rank-${Number(rank)}` : "";
   }
 
   formatCash(amount) {
@@ -2444,7 +2558,7 @@ class FPLDraftApp {
       this.destroyRaceCharts(this.legacyContainer);
       this.legacyContainer.innerHTML = `
         <p class="empty-state error-state">
-          Failed to load season recap: ${error.message}
+          Failed to load season recap: ${this.escapeHtml(error.message)}
         </p>
         <button class="legacy-back-btn" onclick="app.renderLegacy()">‹ All seasons</button>
       `;
@@ -2452,6 +2566,7 @@ class FPLDraftApp {
   }
 
   async loadGamesData(gw = null) {
+    const request = ++this.gamesRequest;
     // Serve non-current gameweeks from the client cache (current GW stays live)
     if (gw && this.gamesCache[gw]) {
       this.gamesData = this.gamesCache[gw];
@@ -2469,11 +2584,10 @@ class FPLDraftApp {
     `;
 
     try {
-      const url = gw ? `/api/games/${gw}` : "/api/games";
-      const response = await fetch(url);
-      if (!response.ok) throw new Error("Failed to load games");
+      const data = await this.fetchJson(gw ? `/api/games/${gw}` : "/api/games");
+      if (request !== this.gamesRequest) return;
 
-      this.gamesData = await response.json();
+      this.gamesData = data;
       this.selectedGw = this.gamesData.selected_gw;
 
       if (this.gamesData.selected_gw !== this.gamesData.current_gw) {
@@ -2483,9 +2597,13 @@ class FPLDraftApp {
       this.renderGames();
       this.renderDeadlines();
     } catch (error) {
-      this.gamesContainer.innerHTML = `
-        <p class="empty-state error-state">Failed to load fixtures: ${error.message}</p>
-      `;
+      if (request !== this.gamesRequest) return;
+      this.showLoadError(
+        this.gamesContainer,
+        "Failed to load fixtures",
+        error.message,
+        () => this.loadGamesData(gw)
+      );
     }
   }
 
@@ -2531,7 +2649,10 @@ class FPLDraftApp {
     };
 
     // Badges keyed by short_name - numeric ids reshuffle every season
-    const getBadge = (shortName) => `/static/badges/${shortName}.svg`;
+    const badge = (shortName) => {
+      const name = this.escapeAttr(shortName);
+      return `<img class="team-badge" src="/static/badges/${name}.svg" alt="${name}" onerror="this.style.display='none'">`;
+    };
 
     const html = this.gamesData.schedule
       .map(
@@ -2550,9 +2671,9 @@ class FPLDraftApp {
               const showScore = hasScore || f.started;
               const scoreOrTime = showScore
                 ? `<span class="score ${isLive ? "live" : ""}">
-                    <span class="score-num">${homeScore}</span>
+                    <span class="score-num">${this.escapeHtml(homeScore)}</span>
                     <span class="score-sep"></span>
-                    <span class="score-num">${awayScore}</span>
+                    <span class="score-num">${this.escapeHtml(awayScore)}</span>
                   </span>`
                 : `<span class="kickoff-time">${formatTime(
                     f.kickoff_time
@@ -2564,26 +2685,18 @@ class FPLDraftApp {
                 <div class="game-row ${isFinished ? "finished" : ""} ${
                 isLive ? "live" : ""
               } ${clickable ? "clickable" : ""}" 
-                  ${clickable ? `data-fixture-id="${f.id}"` : ""}>
+                  ${clickable ? `data-fixture-id="${Number(f.id)}"` : ""}>
                   <div class="team home">
-                    <span class="team-name">${f.home_team_short}</span>
-                    <img class="team-badge" src="${getBadge(
-                      f.home_team_short
-                    )}" alt="${
-                f.home_team_short
-              }" onerror="this.style.display='none'">
+                    <span class="team-name">${this.escapeHtml(f.home_team_short)}</span>
+                    ${badge(f.home_team_short)}
                   </div>
                   <div class="game-center">${scoreOrTime}</div>
                   <div class="team away">
-                    <img class="team-badge" src="${getBadge(
-                      f.away_team_short
-                    )}" alt="${
-                f.away_team_short
-              }" onerror="this.style.display='none'">
-                    <span class="team-name">${f.away_team_short}</span>
+                    ${badge(f.away_team_short)}
+                    <span class="team-name">${this.escapeHtml(f.away_team_short)}</span>
                   </div>
                 </div>
-                <div class="game-stats-container" id="game-stats-${f.id}"></div>
+                <div class="game-stats-container" id="game-stats-${Number(f.id)}"></div>
               </div>
             `;
             })
@@ -2622,9 +2735,7 @@ class FPLDraftApp {
     statsContainer.classList.add("expanded");
 
     try {
-      const response = await fetch(`/api/fixture/${fixtureId}/stats`);
-      if (!response.ok) throw new Error("Failed to fetch stats");
-      const data = await response.json();
+      const data = await this.fetchJson(`/api/fixture/${fixtureId}/stats`);
 
       // Update the score in the game row
       this.updateGameScore(row, data);
@@ -2649,9 +2760,9 @@ class FPLDraftApp {
       data.started && !(data.finished_provisional || data.finished);
     const scoreHtml = `
       <span class="score ${isLive ? "live" : ""}">
-        <span class="score-num">${data.home_score ?? 0}</span>
+        <span class="score-num">${Number(data.home_score ?? 0)}</span>
         <span class="score-sep"></span>
-        <span class="score-num">${data.away_score ?? 0}</span>
+        <span class="score-num">${Number(data.away_score ?? 0)}</span>
       </span>
     `;
 
@@ -2681,7 +2792,9 @@ class FPLDraftApp {
       }
 
       const formatPlayer = (p) =>
-        showValue ? `${p.player_name} (${p.value})` : p.player_name;
+        this.escapeHtml(
+          showValue ? `${p.player_name} (${p.value})` : p.player_name
+        );
 
       const homeHtml = homeItems.map(formatPlayer).join("<br>") || "";
       const awayHtml = awayItems.map(formatPlayer).join("<br>") || "";
@@ -2709,7 +2822,9 @@ class FPLDraftApp {
       if (homeItems.length === 0 && awayItems.length === 0) return "";
 
       const formatPlayer = (p) =>
-        p.value > 1 ? `${p.player_name} ×${p.value}` : p.player_name;
+        this.escapeHtml(
+          p.value > 1 ? `${p.player_name} ×${p.value}` : p.player_name
+        );
       const homeHtml = homeItems.map(formatPlayer).join("<br>") || "";
       const awayHtml = awayItems.map(formatPlayer).join("<br>") || "";
 
@@ -2814,6 +2929,17 @@ class FPLDraftApp {
   }
 
   renderMonthly() {
+    if (this.monthlyError) {
+      this.showLoadError(
+        this.monthlyContainer,
+        this.isHomeLeague
+          ? `${this.monthlyError} Cash is hidden until the points load.`
+          : this.monthlyError,
+        "",
+        () => this.reloadMonthly()
+      );
+      return;
+    }
     if (!this.monthlyData || !this.monthlyData.length) {
       this.monthlyContainer.innerHTML =
         '<p class="empty-state">No monthly data available</p>';
@@ -2836,9 +2962,9 @@ class FPLDraftApp {
         return `
                 <div class="monthly-card">
                     <div class="monthly-header">
-                        <h3>${month.month_name}</h3>
+                        <h3>${this.escapeHtml(month.month_name)}</h3>
                         <div class="monthly-header-right">
-                            <span class="gws-summary">${playedGws}/${totalGws} GWs</span>
+                            <span class="gws-summary">${Number(playedGws)}/${Number(totalGws)} GWs</span>
                             ${
                               month.winner
                                 ? `<span class="winner-badge">${winnerName}</span>`
@@ -2861,7 +2987,7 @@ class FPLDraftApp {
                               .map((entry) => {
                                 const rankClass =
                                   entry.rank <= 3
-                                    ? `monthly-rank-${entry.rank}`
+                                    ? `monthly-rank-${Number(entry.rank)}`
                                     : "";
                                 const cash = monthComplete
                                   ? this.monthCash(month, entry)
@@ -2869,18 +2995,18 @@ class FPLDraftApp {
 
                                 return `
                                     <tr>
-                                        <td class="monthly-rank ${rankClass}">${
+                                        <td class="monthly-rank ${rankClass}">${Number(
                                   entry.rank
-                                }</td>
+                                )}</td>
                                         <td>${this.escapeHtml(
                                           entry.entry_name
                                         )}</td>
                                         <td class="manager-name">${this.escapeHtml(
                                           entry.player_name
                                         )}</td>
-                                        <td class="monthly-points">${
+                                        <td class="monthly-points">${this.escapeHtml(
                                           entry.total_points
-                                        }</td>
+                                        )}</td>
                                         <td class="cash-cell ${this.cashClass(
                                           cash
                                         )}">${
@@ -2917,7 +3043,7 @@ class FPLDraftApp {
 
     this.benchStatsContainer.innerHTML = `
       <div class="bench-summary">
-        <p class="bench-info">Data through GW ${currentGw}</p>
+        <p class="bench-info">Data through GW ${Number(currentGw)}</p>
       </div>
       <div class="table-container">
         <table class="bench-table">
@@ -2947,14 +3073,14 @@ class FPLDraftApp {
   renderBenchRow(entry) {
     const rankClass = this.rankClass(entry.rank);
     const worstGwDisplay = entry.worst_gw
-      ? `<span class="worst-pts">${entry.worst_gw_points}</span><span class="worst-gw-num">GW${entry.worst_gw}</span>`
+      ? `<span class="worst-pts">${this.escapeHtml(entry.worst_gw_points)}</span><span class="worst-gw-num">GW${Number(entry.worst_gw)}</span>`
       : "-";
 
     return `
-      <tr class="bench-row ${rankClass}" data-entry-id="${entry.entry_id}">
+      <tr class="bench-row ${rankClass}" data-entry-id="${Number(entry.entry_id)}">
         <td>
           <div class="rank-cell">
-            <span class="rank-number">${entry.rank}</span>
+            <span class="rank-number">${Number(entry.rank)}</span>
           </div>
         </td>
         <td>
@@ -2963,11 +3089,11 @@ class FPLDraftApp {
         <td>
           <div class="manager-name">${this.escapeHtml(entry.player_name)}</div>
         </td>
-        <td class="bench-total">${entry.total_bench_points}</td>
-        <td class="bench-avg">${entry.avg_bench_points}</td>
+        <td class="bench-total">${this.escapeHtml(entry.total_bench_points)}</td>
+        <td class="bench-avg">${this.escapeHtml(entry.avg_bench_points)}</td>
         <td class="bench-worst">${worstGwDisplay}</td>
       </tr>
-      <tr class="bench-details hidden" id="details-${entry.entry_id}">
+      <tr class="bench-details hidden" id="details-${Number(entry.entry_id)}">
         <td colspan="6">
           <div class="bench-gw-breakdown">
             <h4>Gameweek Breakdown</h4>
@@ -2982,8 +3108,8 @@ class FPLDraftApp {
                     ? "med-bench"
                     : ""
                 }">
-                  <span class="gw-num">GW${gw.gw}</span>
-                  <span class="gw-pts">${gw.bench_points}</span>
+                  <span class="gw-num">GW${Number(gw.gw)}</span>
+                  <span class="gw-pts">${this.escapeHtml(gw.bench_points)}</span>
                 </div>
               `
                 )
@@ -3130,13 +3256,13 @@ class FPLDraftApp {
         this.leagueId ? `?league_id=${this.leagueId}` : ""
       }`,
       errorLabel: "Failed to load player data",
-      httpError: (response) => "API returned " + response.status,
+      retry: () => this.loadPlayerData(),
       onData: (data) => {
         this.playerData = data;
-        this.playerDataCache.all = data; // Cache the full dataset
         this.playerDataNextGw.textContent = data.next_gw;
         this.renderPlayerData();
         this.updatePlayerDataTitle();
+        this.playerDataCache.all = data; // Cache the full dataset
       },
     });
   }
@@ -3156,6 +3282,9 @@ class FPLDraftApp {
       `;
       return;
     }
+
+    // Still loading or failed: keep the spinner or the error
+    if (!this.playerData) return;
 
     // Just re-render with the new filter (no API call needed!)
     this.renderPlayerData();
@@ -3240,10 +3369,13 @@ class FPLDraftApp {
   applyFilters() {
     // Apply the temporary filters to actual state
     this.playerSortBy = this.tempPlayerSortBy;
+    this.playerPositionFilters = this.tempPlayerPositionFilters;
 
-    // Re-render with new filters
-    this.renderPlayerData();
-    this.updatePlayerDataTitle();
+    // Still loading or failed: keep the spinner or the error
+    if (this.playerData) {
+      this.renderPlayerData();
+      this.updatePlayerDataTitle();
+    }
 
     // Close modal
     this.closeFiltersModal();
@@ -3257,10 +3389,11 @@ class FPLDraftApp {
       loadingText: "Loading team predictions...",
       url: `/api/league/${this.leagueId}/predictions`,
       errorLabel: "Failed to load predictions",
+      retry: () => this.loadTeamPredictionsData(),
       onData: (data) => {
         this.predictionsData = data;
-        this.predictionsDataLoaded = true;
         this.renderPredictions();
+        this.predictionsDataLoaded = true;
       },
     });
   }
@@ -3345,10 +3478,7 @@ class FPLDraftApp {
   }
 
   getActivePositionFilters() {
-    const checkboxes = document.querySelectorAll(
-      ".position-filter-checkbox:checked"
-    );
-    return Array.from(checkboxes).map((cb) => cb.value);
+    return this.playerPositionFilters;
   }
 
   sortPlayers(players, sortBy) {
@@ -3395,12 +3525,12 @@ class FPLDraftApp {
   }
 
   renderPlayerDataRow(player, rank = null, sortBy = "ep_next") {
-    const posClass = `pos-${player.position.toLowerCase()}`;
+    const posClass = this.posClass(player.position);
     const injuryIcon =
       player.chance_of_playing !== null && player.chance_of_playing < 100
-        ? `<span class="injury-flag" title="${
+        ? `<span class="injury-flag" title="${this.escapeAttr(
             player.news || "Doubt"
-          }">⚠️</span>`
+          )}">⚠️</span>`
         : "";
 
     // Calculate the display value based on sort criteria
@@ -3458,12 +3588,12 @@ class FPLDraftApp {
             player.name
           )} ${injuryIcon}</span>
           <span class="ep-player-meta">
-            <span class="ep-pos ${posClass}">${player.position}</span>
-            <span class="ep-team">${player.team}</span>
+            <span class="ep-pos ${posClass}">${this.escapeHtml(player.position)}</span>
+            <span class="ep-team">${this.escapeHtml(player.team)}</span>
             ${ownedChip}
           </span>
         </div>
-        <span class="ep-points">${displayValue}</span>
+        <span class="ep-points">${this.escapeHtml(displayValue)}</span>
       </div>
     `;
   }
@@ -3485,9 +3615,11 @@ class FPLDraftApp {
 
     this.predictionsContainer.innerHTML = `
       <div class="predictions-summary">
-        <p class="predictions-info">Predicted points for GW ${nextGw} (based on GW ${
-      this.predictionsData.current_gw
-    } lineup)</p>
+        <p class="predictions-info">Predicted points for GW ${this.escapeHtml(
+          nextGw
+        )} (based on GW ${this.escapeHtml(
+          this.predictionsData.current_gw
+        )} lineup)</p>
       </div>
       <div class="table-container">
         <table class="predictions-table">
@@ -3523,10 +3655,10 @@ class FPLDraftApp {
         : '<span class="no-flags">-</span>';
 
     return `
-      <tr class="prediction-row ${rankClass}" data-entry-id="${entry.entry_id}">
+      <tr class="prediction-row ${rankClass}" data-entry-id="${Number(entry.entry_id)}">
         <td>
           <div class="rank-cell">
-            <span class="rank-number">${entry.rank}</span>
+            <span class="rank-number">${Number(entry.rank)}</span>
           </div>
         </td>
         <td>
@@ -3535,11 +3667,11 @@ class FPLDraftApp {
         <td>
           <div class="manager-name">${this.escapeHtml(entry.player_name)}</div>
         </td>
-        <td class="predicted-pts">${entry.predicted_points}</td>
-        <td class="bench-ep">${entry.bench_points}</td>
+        <td class="predicted-pts">${this.escapeHtml(entry.predicted_points)}</td>
+        <td class="bench-ep">${this.escapeHtml(entry.bench_points)}</td>
         <td class="flags-cell">${flagDisplay}</td>
       </tr>
-      <tr class="prediction-details hidden" id="pred-details-${entry.entry_id}">
+      <tr class="prediction-details hidden" id="pred-details-${Number(entry.entry_id)}">
         <td colspan="6">
           <div class="squad-breakdown">
             <div class="squad-section">
@@ -3577,24 +3709,24 @@ class FPLDraftApp {
   }
 
   renderPlayerChip(player, highlighted = false) {
-    const posClass = `pos-${player.position.toLowerCase()}`;
+    const posClass = this.posClass(player.position);
     const epClass =
       player.ep_next >= 6 ? "ep-high" : player.ep_next >= 4 ? "ep-med" : "";
     const highlightClass = highlighted ? "chip-highlighted" : "";
     const injuryIcon =
       player.chance_of_playing !== null && player.chance_of_playing < 100
-        ? `<span class="injury-flag" title="${
+        ? `<span class="injury-flag" title="${this.escapeAttr(
             player.news || "Doubt"
-          }">⚠️</span>`
+          )}">⚠️</span>`
         : "";
 
     return `
       <div class="player-chip ${posClass} ${epClass} ${highlightClass}" ${
         player.id ? this.playerCardAttrs(`id:${player.id}`, player) : ""
       }>
-        <span class="chip-name">${player.name}</span>
-        <span class="chip-team">${player.team}</span>
-        <span class="chip-ep">${player.ep_next}</span>
+        <span class="chip-name">${this.escapeHtml(player.name)}</span>
+        <span class="chip-team">${this.escapeHtml(player.team)}</span>
+        <span class="chip-ep">${this.escapeHtml(player.ep_next)}</span>
         ${injuryIcon}
       </div>
     `;
@@ -3617,10 +3749,12 @@ class FPLDraftApp {
       loadingText: "Loading in-form players...",
       url: "/api/players/in-form?gws=5&top=10",
       errorLabel: "Failed to load in-form players",
+      retry: () => this.loadInFormData(),
+      isCurrent: () => true,
       onData: (data) => {
         this.inFormData = data;
-        this.inFormDataLoaded = true;
         this.renderInFormPlayers();
+        this.inFormDataLoaded = true;
       },
     });
   }
@@ -3634,12 +3768,17 @@ class FPLDraftApp {
 
     const players = this.inFormData.players;
     const gwRange = this.inFormData.gw_range || [];
+    if (!gwRange.length) {
+      this.inFormContainer.innerHTML =
+        '<p class="empty-state">No form until GW1 has been played</p>';
+      return;
+    }
 
     this.inFormContainer.innerHTML = `
       <div class="inform-summary">
-        <p class="inform-info">Based on GW ${gwRange[0]} - GW ${
+        <p class="inform-info">Based on GW ${Number(gwRange[0])} - GW ${Number(
       gwRange[gwRange.length - 1]
-    }</p>
+    )}</p>
       </div>
       <div class="table-container">
         <table class="inform-table">
@@ -3649,7 +3788,7 @@ class FPLDraftApp {
               <th class="col-player">Player</th>
               <th class="col-team">Team</th>
               ${gwRange
-                .map((gw) => `<th class="col-gw-pts">GW${gw}</th>`)
+                .map((gw) => `<th class="col-gw-pts">GW${Number(gw)}</th>`)
                 .join("")}
               <th class="col-total">Total</th>
             </tr>
@@ -3666,7 +3805,7 @@ class FPLDraftApp {
 
   renderInFormRow(player, gwRange) {
     const rankClass = this.rankClass(player.rank);
-    const posClass = `pos-${player.position.toLowerCase()}`;
+    const posClass = this.posClass(player.position);
 
     const gwCells = gwRange
       .map((gw) => {
@@ -3680,7 +3819,7 @@ class FPLDraftApp {
             : pts <= 1
             ? "pts-low"
             : "";
-        return `<td class="gw-pts ${ptsClass}">${pts}</td>`;
+        return `<td class="gw-pts ${ptsClass}">${this.escapeHtml(pts)}</td>`;
       })
       .join("");
 
@@ -3688,18 +3827,18 @@ class FPLDraftApp {
       <tr class="${rankClass}" ${this.playerCardAttrs(`id:${player.player_id}`, player)}>
         <td>
           <div class="rank-cell">
-            <span class="rank-number">${player.rank}</span>
+            <span class="rank-number">${Number(player.rank)}</span>
           </div>
         </td>
         <td>
           <div class="player-info">
             <span class="player-name">${this.escapeHtml(player.name)}</span>
-            <span class="player-pos ${posClass}">${player.position}</span>
+            <span class="player-pos ${posClass}">${this.escapeHtml(player.position)}</span>
           </div>
         </td>
         <td class="player-team">${this.escapeHtml(player.team)}</td>
         ${gwCells}
-        <td class="inform-total">${player.total_points}</td>
+        <td class="inform-total">${this.escapeHtml(player.total_points)}</td>
       </tr>
     `;
   }
@@ -3712,11 +3851,12 @@ class FPLDraftApp {
       loadingText: "Loading fixtures...",
       url: "/api/fixtures/difficulty?gws=3",
       errorLabel: "Failed to load fixtures",
-      httpError: (response) => "API returned " + response.status,
+      retry: () => this.loadFixturesData(),
+      isCurrent: () => true,
       onData: (data) => {
         this.fixturesData = data;
-        this.fixturesDataLoaded = true;
         this.renderFixtures();
+        this.fixturesDataLoaded = true;
       },
     });
   }
@@ -3730,12 +3870,17 @@ class FPLDraftApp {
 
     const teams = this.fixturesData.teams;
     const upcomingGws = this.fixturesData.upcoming_gws || [];
+    if (!upcomingGws.length) {
+      this.fixturesContainer.innerHTML =
+        '<p class="empty-state">No gameweeks left this season</p>';
+      return;
+    }
 
     this.fixturesContainer.innerHTML = `
       <div class="fixtures-summary">
-        <p class="fixtures-info">Showing GW ${upcomingGws[0]} - GW ${
+        <p class="fixtures-info">Showing GW ${Number(upcomingGws[0])} - GW ${Number(
       upcomingGws[upcomingGws.length - 1]
-    }</p>
+    )}</p>
       </div>
       <div class="table-container">
         <table class="fixtures-table">
@@ -3744,7 +3889,7 @@ class FPLDraftApp {
               <th class="col-rank">#</th>
               <th class="col-team">Team</th>
               ${upcomingGws
-                .map((gw) => `<th class="col-fixture">GW${gw}</th>`)
+                .map((gw) => `<th class="col-fixture">GW${Number(gw)}</th>`)
                 .join("")}
               <th class="col-avg">Avg</th>
             </tr>
@@ -3773,7 +3918,7 @@ class FPLDraftApp {
         const diffClass = this.getDifficultyClass(fixture.difficulty);
         const homeAway = fixture.is_home ? "(H)" : "(A)";
 
-        return `<td class="fixture-cell ${diffClass}">${fixture.opponent} ${homeAway}</td>`;
+        return `<td class="fixture-cell ${diffClass}">${this.escapeHtml(fixture.opponent)} ${homeAway}</td>`;
       })
       .join("");
 
@@ -3783,14 +3928,18 @@ class FPLDraftApp {
       <tr class="${rankClass}">
         <td>
           <div class="rank-cell">
-            <span class="rank-number">${team.rank}</span>
+            <span class="rank-number">${Number(team.rank)}</span>
           </div>
         </td>
         <td class="team-cell">${this.escapeHtml(team.team_name)}</td>
         ${fixtureCells}
-        <td class="avg-cell ${avgClass}">${team.avg_difficulty}</td>
+        <td class="avg-cell ${avgClass}">${this.escapeHtml(team.avg_difficulty)}</td>
       </tr>
     `;
+  }
+
+  posClass(position) {
+    return `pos-${this.escapeAttr(position.toLowerCase())}`;
   }
 
   getDifficultyClass(difficulty) {
@@ -3877,7 +4026,7 @@ class FPLDraftApp {
           ${this.standingsData
             .map(
               (entry) => `
-            <option value="${entry.entry_id}" ${
+            <option value="${Number(entry.entry_id)}" ${
                 entry.entry_id === this.liveEntryId ? "selected" : ""
               }>
               ${this.escapeHtml(entry.entry_name)} (${this.escapeHtml(
@@ -4152,28 +4301,40 @@ class FPLDraftApp {
   async loadLiveData() {
     if (!this.leagueId || !this.liveEntryId) return;
 
+    const request = ++this.liveRequest;
     this.stopLivePolling();
     this.showLiveSpinner();
     try {
-      const response = await fetch(
-        `/api/league/${this.leagueId}/live/${this.liveEntryId}`
-      );
-      if (!response.ok) throw new Error("Failed to load live data");
+      const data = await this.fetchLiveTeam();
+      if (request !== this.liveRequest) return;
 
-      const data = await response.json();
       this.liveData = data;
       this.renderPitch();
       this.updateLiveStatus(true);
       this.scheduleLivePolling();
     } catch (error) {
+      if (request !== this.liveRequest) return;
       console.error("Error loading live data:", error);
-      document.getElementById("livePitchContainer").innerHTML = `
-        <p class="empty-state error-state">Failed to load live data: ${error.message}</p>
-      `;
+      this.showLoadError(
+        document.getElementById("livePitchContainer"),
+        "Failed to load live data",
+        error.message,
+        () => this.loadLiveData()
+      );
       this.updateLiveStatus(false);
     } finally {
-      this.hideLiveSpinner();
+      if (request === this.liveRequest) this.hideLiveSpinner();
     }
+  }
+
+  fetchLiveTeam() {
+    return this.fetchJson(`/api/league/${this.leagueId}/live/${this.liveEntryId}`);
+  }
+
+  // An answer can arrive after the user has left Live or put the app in the
+  // background; coming back to either loads and schedules anew
+  isLiveOnScreen() {
+    return this.currentTab === "live" && !document.hidden;
   }
 
   // Decides when the next refresh happens based on the gameweek's fixtures:
@@ -4181,6 +4342,7 @@ class FPLDraftApp {
   // wake-up at kickoff-45min; everything finished or no fixtures -> no polling.
   scheduleLivePolling() {
     this.stopLivePolling();
+    if (!this.isLiveOnScreen()) return;
 
     const status = this.liveData?.live_status;
     if (!status || !status.has_fixtures_scheduled) return;
@@ -4216,6 +4378,7 @@ class FPLDraftApp {
   scheduleLiveRetry() {
     // Connection problem - retry slowly until it recovers
     this.stopLivePolling();
+    if (!this.isLiveOnScreen()) return;
     const entryAtSchedule = this.liveEntryId;
     this.livePollTimer = setTimeout(() => {
       if (this.liveEntryId === entryAtSchedule) this.refreshLiveData();
@@ -4250,16 +4413,11 @@ class FPLDraftApp {
 
     // Newest request wins: a response that outlives a newer request (slow
     // network, overlapping 30s ticks, team switch) must not apply
-    const seq = (this._liveRefreshSeq = (this._liveRefreshSeq ?? 0) + 1);
+    const request = ++this.liveRequest;
     this.showLiveSpinner();
     try {
-      const response = await fetch(
-        `/api/league/${this.leagueId}/live/${this.liveEntryId}`
-      );
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-
-      const data = await response.json();
-      if (seq !== this._liveRefreshSeq) return;
+      const data = await this.fetchLiveTeam();
+      if (request !== this.liveRequest) return;
 
       // Check for point changes
       const changes = this.detectPointChanges(data);
@@ -4269,15 +4427,13 @@ class FPLDraftApp {
       this.updateLiveStatus(true);
       this.scheduleLivePolling();
     } catch (error) {
-      if (seq !== this._liveRefreshSeq) return;
+      if (request !== this.liveRequest) return;
       // Keep the stale pitch visible, but be honest about the connection
       console.error("Error refreshing live data:", error);
       this.updateLiveStatus(false);
       this.scheduleLiveRetry();
     } finally {
-      if (seq === this._liveRefreshSeq) {
-        this.hideLiveSpinner();
-      }
+      if (request === this.liveRequest) this.hideLiveSpinner();
     }
   }
 
@@ -4350,8 +4506,8 @@ class FPLDraftApp {
         <div class="pitch">
           <div class="pitch-spinner hidden" id="pitchSpinner"></div>
           <div class="pitch-score-badge">
-            <span class="pitch-points">${data.total_points}</span>
-            <span class="pitch-formation">${data.formation}</span>
+            <span class="pitch-points">${this.escapeHtml(data.total_points)}</span>
+            <span class="pitch-formation">${this.escapeHtml(data.formation)}</span>
           </div>
           <div class="pitch-row gk">
             ${gk.map((p) => this.renderPlayerCard(p, changes[p.id])).join("")}
@@ -4368,7 +4524,7 @@ class FPLDraftApp {
         </div>
         
         <div class="bench-section">
-          <div class="bench-title">Bench (${data.bench_points} pts)</div>
+          <div class="bench-title">Bench (${this.escapeHtml(data.bench_points)} pts)</div>
           <div class="bench-players">
             ${data.bench
               .map((p) => this.renderPlayerCard(p, changes[p.id]))
@@ -4426,15 +4582,15 @@ class FPLDraftApp {
     // Bonus badge (separate element on right edge)
     const bonusBadge =
       player.bonus > 0 && !showFixture
-        ? `<div class="bonus-badge ${provisionalClass}">+${player.bonus}</div>`
+        ? `<div class="bonus-badge ${provisionalClass}">+${Number(player.bonus)}</div>`
         : "";
 
     // Get jersey image path
     const jerseyPath = this.getJerseyPath(player.team, player.position);
     const jerseyHtml = jerseyPath
-      ? `<img src="${jerseyPath}" alt="${
+      ? `<img src="${this.escapeAttr(jerseyPath)}" alt="${this.escapeAttr(
           player.team
-        }" class="jersey-img" onerror="this.style.display='none';this.nextElementSibling.style.display='block';" /><div class="jersey-fallback" style="display:none;">${this.renderFallbackJersey(
+        )}" class="jersey-img" onerror="this.style.display='none';this.nextElementSibling.style.display='block';" /><div class="jersey-fallback" style="display:none;">${this.renderFallbackJersey(
           player.team_color
         )}</div>`
       : this.renderFallbackJersey(player.team_color);
@@ -4459,9 +4615,7 @@ class FPLDraftApp {
     return `
       <div class="player-card ${changeClass} ${projectedClass} ${
       bonusBadge ? "has-bonus" : ""
-    }" data-player-id="${
-      player.id
-    }">
+    }" data-player-id="${Number(player.id)}">
         ${availabilityBar}
         <div class="jersey">
           ${photoHtml}
@@ -4470,7 +4624,9 @@ class FPLDraftApp {
         </div>
         <div class="player-name-tag">${this.escapeHtml(player.name)}</div>
         <div class="player-points-tag ${pointsClass} ${fixtureClass}">
-          ${showFixture ? fixtureText : player.display_points ?? player.points}
+          ${this.escapeHtml(
+            showFixture ? fixtureText : player.display_points ?? player.points
+          )}
         </div>
         ${events ? `<div class="player-events">${events}</div>` : ""}
         ${bonusBadge}
@@ -4508,14 +4664,15 @@ class FPLDraftApp {
   }
 
   renderFallbackJersey(color) {
+    const fill = this.escapeAttr(color || "#666");
     return `
       <svg viewBox="0 0 50 50" xmlns="http://www.w3.org/2000/svg">
         <path d="M10 15 L10 45 L40 45 L40 15 L35 10 L30 12 L25 10 L20 12 L15 10 Z" 
-              fill="${color || "#666"}" stroke="#333" stroke-width="1"/>
+              fill="${fill}" stroke="#333" stroke-width="1"/>
         <path d="M10 15 L5 20 L5 30 L10 28 Z" 
-              fill="${color || "#666"}" stroke="#333" stroke-width="1"/>
+              fill="${fill}" stroke="#333" stroke-width="1"/>
         <path d="M40 15 L45 20 L45 30 L40 28 Z" 
-              fill="${color || "#666"}" stroke="#333" stroke-width="1"/>
+              fill="${fill}" stroke="#333" stroke-width="1"/>
       </svg>
     `;
   }
@@ -4560,7 +4717,7 @@ class FPLDraftApp {
         this.renderFplPickerResults();
       },
       "picker-reload": () => this.loadFplFreeAgents(),
-      "player-card": (id) => this.openPickerPlayerCard(id),
+      "player-card": (id, el) => this.openPickerPlayerCard(id, el),
       "pick-out": (id) => this.pickFplPlayerOut(id),
       sign: () => this.signFplFreeAgent(),
     };
@@ -5880,7 +6037,7 @@ class FPLDraftApp {
 
   // ---- Player card: opened from the picker, shown in the player modal
 
-  openPickerPlayerCard(id) {
+  openPickerPlayerCard(id, openerEl) {
     const link = this.fplLink;
     const { picker, freeAgents } = link;
     const canChoose = !picker.playerIn;
@@ -5896,15 +6053,18 @@ class FPLDraftApp {
         chance_of_playing: row.chance,
       },
       opener: `[data-fpl-action="player-card"][data-id="${id}"]`,
+      openerEl,
       choice: canChoose ? { link, picker } : null,
     });
   }
 
   // `player` uses the field names of the server's card, so the header renders
-  // at once. `opener` is the selector that gets focus back on close, `choice`
-  // the picker state the Choose button acts on (no button without it).
-  openPlayerCard({ player, opener, choice = null }) {
-    this.playerCard = { player, opener, choice };
+  // at once. Focus goes back to `openerEl` on close, or to what `opener` (a
+  // selector) finds when that element is gone. `choice` is the picker state the
+  // Choose button acts on (no button without it).
+  openPlayerCard({ player, opener, openerEl = null, choice = null }) {
+    const openerView = openerEl?.closest(".subtab-content, .tab-content");
+    this.playerCard = { player, opener, openerEl, openerView, choice };
     this.showPlayerModal(
       `
       <div id="playerCardHeader"></div>
@@ -6111,12 +6271,12 @@ class FPLDraftApp {
         this.scoutTeam.event = event;
         this.renderScoutTeam();
       },
-      player: (id) => this.openScoutPlayerCard(id),
+      player: (id, el) => this.openScoutPlayerCard(id, el),
       reload: () => this.loadScoutTeam(),
     };
     document.getElementById("scoutTeamSection").addEventListener("click", (e) => {
       const el = e.target.closest("[data-scout-action]");
-      if (el) actions[el.dataset.scoutAction](Number(el.dataset.id));
+      if (el) actions[el.dataset.scoutAction](Number(el.dataset.id), el);
     });
   }
 
@@ -6158,7 +6318,7 @@ class FPLDraftApp {
     return weeks.find((w) => w.event === event) ?? weeks[0];
   }
 
-  openScoutPlayerCard(id) {
+  openScoutPlayerCard(id, openerEl) {
     const week = this.getScoutWeek();
     const player = [...week.xi, ...week.bench].find((p) => p.id === id);
     const isNext = week === this.scoutTeam.data.next;
@@ -6169,6 +6329,7 @@ class FPLDraftApp {
         ep_next: isNext ? player.xp : null,
       },
       opener: `[data-scout-action="player"][data-id="${id}"]`,
+      openerEl,
     });
   }
 
@@ -6340,7 +6501,7 @@ class FPLDraftApp {
                 isNext ? "League expected" : "League average",
                 isNext
                   ? ""
-                  : `${this.formatOrdinal(week.rank)} of ${week.managers.length + 1}`
+                  : `${this.formatOrdinal(Number(week.rank))} of ${week.managers.length + 1}`
               )
         }
       </div>
@@ -6449,12 +6610,15 @@ class FPLDraftApp {
     }
 
     const { events, scout_points: scoutPoints, managers } = season;
+    const incomplete = failed
+      ? `<p class="scout-table-note" role="status">Past results could not be loaded for every manager. Try again later.</p>`
+      : "";
     const rows = [
       ...managers.map((m) => ({
         name: this.getManagerFirstName(m.manager),
         points: m.points,
-        record: [m.won, m.lost, ...(m.drawn ? [m.drawn] : [])].join("-"),
-        diff: m.diff,
+        record: [m.won, m.lost, ...(m.drawn ? [m.drawn] : [])].map(Number).join("-"),
+        diff: Number(m.diff),
       })),
       { name: "Scout team", points: scoutPoints, isScout: true },
     ].sort((a, b) => b.points - a.points);
@@ -6470,7 +6634,7 @@ class FPLDraftApp {
           <h3>Man vs Scout</h3>
           <p>Every gameweek you play the Scout team: score more than it and you win the week. Points are totals over ${
             events.length === 1 ? "gameweek" : "gameweeks"
-          } ${this.formatGameweeks(events)}, <span class="scout-nowrap">W-L</span> counts the weeks, and vs Scout is your points minus the Scout's.</p>
+          } ${this.formatGameweeks(events.map(Number))}, <span class="scout-nowrap">W-L</span> counts the weeks, and vs Scout is your points minus the Scout's.</p>
         </div>
         <table class="scout-table">
           <thead>
@@ -6491,6 +6655,7 @@ class FPLDraftApp {
               .join("")}
           </tbody>
         </table>
+        ${incomplete}
       </div>`;
   }
 
@@ -6510,11 +6675,18 @@ class FPLDraftApp {
     }, 5000);
   }
 
+  // For text between tags. Zero is a value here, not a missing one.
   escapeHtml(text) {
-    if (!text) return "";
+    if (text == null) return "";
     const div = document.createElement("div");
     div.textContent = text;
     return div.innerHTML;
+  }
+
+  // For attribute values: innerHTML leaves quotes as they are, and one would
+  // end the attribute
+  escapeAttr(value) {
+    return this.escapeHtml(value).replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   }
 }
 

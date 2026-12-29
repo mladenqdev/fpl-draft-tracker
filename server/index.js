@@ -19,6 +19,11 @@ const rootDir = path.join(__dirname, '..');
 
 const app = express();
 
+// Vercel's proxy puts the visitor's address in X-Forwarded-For. Without this
+// Express sees the proxy, and all visitors share one rate limit allowance.
+// One hop, and only there: anywhere else a client could write the header.
+if (process.env.VERCEL === '1') app.set('trust proxy', 1);
+
 // ============== RATE LIMITING ==============
 // Rate limits only matter on the public deployment - locally they just
 // get in the way of testing (a few Load clicks burn the whole window)
@@ -27,16 +32,14 @@ const isLocalDev = process.env.VERCEL !== '1';
 // General API rate limiter - 100 requests per 15 minutes per IP.
 // The live endpoint is exempt (it polls every 30s) and has its own limiter,
 // and so are player cards (one request per player looked at).
+const hasOwnLimiter = /^\/api\/(league\/[^/]+\/live\/|player\/)/;
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
   max: 100,
   message: { error: 'Too many requests, please try again later.' },
   standardHeaders: true,
   legacyHeaders: false,
-  skip: (req) =>
-    isLocalDev ||
-    req.originalUrl.includes('/live/') ||
-    req.originalUrl.startsWith('/api/player/'),
+  skip: (req) => isLocalDev || hasOwnLimiter.test(req.originalUrl.split('?')[0]),
 });
 
 const playerCardLimiter = rateLimit({
@@ -103,6 +106,10 @@ const fplWriteLimiter = rateLimit({
 app.use('/api/', apiLimiter);
 
 // ============== INPUT VALIDATION HELPERS ==============
+// Ids are refused unless they are a plain positive whole number. parseInt
+// alone would read "5abc" as 5 and answer about something nobody asked for.
+const parseId = (value) => (/^[1-9]\d{0,9}$/.test(value) ? Number(value) : null);
+
 /**
  * Validates and parses a league ID
  * @param {string} leagueId - The league ID to validate
@@ -112,8 +119,6 @@ function validateLeagueId(leagueId) {
   if (!leagueId || typeof leagueId !== 'string') {
     return { valid: false, error: 'League ID is required' };
   }
-  // Whole string must be numeric - parseInt alone would truncate
-  // "3902d2d2" to 3902 and serve a league nobody asked for
   if (!/^\d+$/.test(leagueId)) {
     return { valid: false, error: 'Invalid league ID format' };
   }
@@ -130,8 +135,8 @@ function validateLeagueId(leagueId) {
  * @returns {{ valid: boolean, value?: number, error?: string }}
  */
 function validateEntryId(entryId) {
-  const parsed = parseInt(entryId, 10);
-  if (isNaN(parsed) || parsed <= 0) {
+  const parsed = parseId(entryId);
+  if (!parsed) {
     return { valid: false, error: 'Invalid entry ID' };
   }
   return { valid: true, value: parsed };
@@ -146,8 +151,8 @@ function validateGameweek(gw) {
   if (gw === undefined || gw === null || gw === '') {
     return { valid: true, value: null }; // Optional parameter
   }
-  const parsed = parseInt(gw, 10);
-  if (isNaN(parsed) || parsed < 1 || parsed > 38) {
+  const parsed = parseId(gw);
+  if (!parsed || parsed > 38) {
     return { valid: false, error: 'Gameweek must be between 1 and 38' };
   }
   return { valid: true, value: parsed };
@@ -159,8 +164,8 @@ function validateGameweek(gw) {
  * @returns {{ valid: boolean, value?: number, error?: string }}
  */
 function validateFixtureId(fixtureId) {
-  const parsed = parseInt(fixtureId, 10);
-  if (isNaN(parsed) || parsed <= 0) {
+  const parsed = parseId(fixtureId);
+  if (!parsed) {
     return { valid: false, error: 'Invalid fixture ID' };
   }
   return { valid: true, value: parsed };
@@ -228,8 +233,8 @@ app.post('/api/push/subscribe', express.json(), async (req, res) => {
     return res.status(503).json({ error: 'Push not configured' });
   }
   const { subscription, entry_id } = req.body || {};
-  const entryId = parseInt(entry_id, 10);
-  if (!subscription || !subscription.endpoint || !Number.isInteger(entryId)) {
+  const entryId = parseId(entry_id);
+  if (!subscription || !subscription.endpoint || !entryId) {
     return res.status(400).json({ error: 'Invalid subscription payload' });
   }
   try {
@@ -502,7 +507,7 @@ app.get('/api/scout-team/snapshot', async (req, res) => {
 });
 
 app.get('/api/player/by-code/:code/card', playerCardLimiter, async (req, res) => {
-  const code = validatePositiveInt(req.params.code, 1, 100000000, null);
+  const code = parseId(req.params.code);
   if (!code) {
     return res.status(400).json({ error: 'Invalid player code' });
   }
@@ -518,7 +523,7 @@ app.get('/api/player/by-code/:code/card', playerCardLimiter, async (req, res) =>
 });
 
 app.get('/api/player/:elementId/card', playerCardLimiter, async (req, res) => {
-  const elementId = validatePositiveInt(req.params.elementId, 1, 100000, null);
+  const elementId = parseId(req.params.elementId);
   if (!elementId) {
     return res.status(400).json({ error: 'Invalid player id' });
   }
@@ -576,6 +581,9 @@ app.get('/api/players/data', async (req, res) => {
     leagueIdValue = validation.value;
   }
   
+  // An answer with a part missing is sent but not kept: for 3 hours it would
+  // show every player as a free agent
+  let complete = true;
   try {
     const result = await cache.wrap(
       `players:data:${leagueIdValue ?? 'none'}`,
@@ -587,6 +595,7 @@ app.get('/api/players/data', async (req, res) => {
         try {
           currentGw = await client.getCurrentGameweek();
         } catch (e) {
+          complete = false;
           console.error('Current GW unavailable:', e.message);
         }
 
@@ -600,6 +609,7 @@ app.get('/api/players/data', async (req, res) => {
             ownedPlayerIds = Array.from(ownership.ownedFplIds);
             ownedBy = ownership.ownedBy;
           } catch (e) {
+            complete = false;
             console.error('Ownership unavailable:', e.message);
           }
         }
@@ -612,7 +622,8 @@ app.get('/api/players/data', async (req, res) => {
           owned_by: ownedBy
         };
       },
-      CACHE_TTL.PLAYER_DATA
+      CACHE_TTL.PLAYER_DATA,
+      { cacheIf: () => complete }
     );
 
     res.json(result);

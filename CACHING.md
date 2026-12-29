@@ -33,10 +33,11 @@ The source of truth is `CACHE_TTL` in `server/cache.js`. Summary of intent:
 | Group | Keys | TTL |
 |---|---|---|
 | Static-ish upstream | `BOOTSTRAP`, `GAMEWEEK_DATES`, `DRAFT_CHOICES` | 24h |
-| League data | `LEAGUE_DETAILS`, `ENTRY_HISTORY`, `TRANSACTIONS_RAW` | 1h |
+| League data | `LEAGUE_DETAILS`, `TRANSACTIONS_RAW` | 1h |
+| Cash (kept short on purpose, see `FEATURES.md` "Tests") | `ENTRY_HISTORY` 5min, `MONTHLY_STATS` 2min | |
 | Ownership | `ELEMENT_STATUS` | 15min |
 | Live | `LIVE_DATA`, `FIXTURE_STATS`, `ENTRY_EVENT` | 30s |
-| Computed features | `MONTHLY_STATS`, `SEASON_STORY`, `DRAFT_RECAP` | 1h |
+| Computed features | `SEASON_STORY`, `DRAFT_RECAP` | 1h |
 | Heavy computed | `BENCH_POINTS`, `TRANSACTIONS` | 6h |
 | Player data | `PLAYER_DATA`, `PREDICTIONS` | 3h |
 

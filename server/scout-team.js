@@ -121,6 +121,29 @@ function pickSquad(freeAgents) {
   );
 }
 
+// Positions of a frozen squad. For a player FPL no longer lists it follows
+// from what the squad has left to fill: the XI is saved goalkeeper first, then
+// defenders, midfielders and forwards, and the bench starts with the other
+// goalkeeper. Only when players of different positions are gone from both the
+// XI and the bench can there be two readings; the first one is taken.
+function squadTypes(squad, players) {
+  const types = squad.map((s) => players[s.id]?.element_type ?? null);
+  const open = { ...SQUAD_SHAPE };
+  for (const type of types) if (type) open[type] -= 1;
+
+  return types.map((known, index) => {
+    if (known) return known;
+    let type = 1;
+    if (index !== 0 && index !== 11) {
+      const from = index < 11 ? Math.max(2, types[index - 1]) : 2;
+      type = [2, 3, 4].find((t) => t >= from && open[t] > 0) ?? from;
+    }
+    open[type] -= 1;
+    types[index] = type;
+    return type;
+  });
+}
+
 // ============== VIEW ==============
 
 export function createScoutTeam({ client, processor }) {
@@ -266,24 +289,25 @@ export function createScoutTeam({ client, processor }) {
         finishedByTeam[teamId] = (finishedByTeam[teamId] ?? true) && done;
       }
     }
-    const squad = row.squad
-      .filter((s) => ctx.players[s.id])
-      .map((s, index) => {
-        const info = ctx.players[s.id];
-        const stats = elements[s.id]?.stats ?? {};
-        return {
-          id: s.id,
-          element_type: info.element_type,
-          slot: index + 1,
-          xp: s.xp,
-          minutes: stats.minutes ?? 0,
-          points: stats.total_points ?? 0,
-          // No fixture that gameweek counts as finished: nothing left to play
-          fixture_finished_all: finishedByTeam[info.team] ?? true
-        };
-      });
-    const xi = squad.slice(0, 11);
-    const bench = squad.slice(11);
+    const types = squadTypes(row.squad, ctx.players);
+    const squad = row.squad.map((s, index) => {
+      const info = ctx.players[s.id];
+      // A player FPL no longer lists keeps his place as one who did not play,
+      // so the usual autosub rules replace him
+      const stats = (info && elements[s.id]?.stats) ?? {};
+      return {
+        id: s.id,
+        element_type: types[index],
+        slot: index + 1,
+        xp: s.xp,
+        minutes: stats.minutes ?? 0,
+        points: stats.total_points ?? 0,
+        // No fixture that gameweek counts as finished: nothing left to play
+        fixture_finished_all: finishedByTeam[info?.team] ?? true
+      };
+    });
+    const xi = squad.filter((p) => p.slot <= 11);
+    const bench = squad.filter((p) => p.slot > 11);
     const subs = processor._projectAutosubs(xi, bench);
     const cameOn = new Map(subs.map((s) => [s.out.id, s.in]));
     const final = xi
@@ -293,6 +317,7 @@ export function createScoutTeam({ client, processor }) {
     const on = new Set(subs.map((s) => s.in.id));
     const show = (p) =>
       describe(ctx, p.id, {
+        position: POSITION[p.element_type],
         xp: round(p.xp),
         points: p.points,
         minutes: p.minutes,
@@ -312,19 +337,25 @@ export function createScoutTeam({ client, processor }) {
     };
   }
 
+  // Managers whose history failed are left out: read as 0 points they would be
+  // last in the season table
   async function managerPoints(ctx) {
-    const histories = await Promise.all(
+    const loaded = await Promise.all(
       ctx.entries.map((entry) =>
         client
           .getEntryHistory(entry.entry_id)
-          .then((data) => data.history ?? [])
-          .catch(() => [])
+          .then((data) => ({
+            ...entry,
+            byEvent: Object.fromEntries((data.history ?? []).map((h) => [h.event, h.points ?? 0]))
+          }))
+          .catch((e) => {
+            console.error(`scout-team history of entry ${entry.entry_id} unavailable:`, e.message);
+            return null;
+          })
       )
     );
-    return ctx.entries.map((entry, i) => ({
-      ...entry,
-      byEvent: Object.fromEntries(histories[i].map((h) => [h.event, h.points ?? 0]))
-    }));
+    const managers = loaded.filter(Boolean);
+    return { managers, complete: managers.length === loaded.length };
   }
 
   async function history(leagueId, ctx) {
@@ -332,7 +363,7 @@ export function createScoutTeam({ client, processor }) {
     const rows = (await store.list(leagueId)).filter((row) => row.event <= current);
     if (!rows.length) return { weeks: [], season: null };
 
-    const managers = await managerPoints(ctx);
+    const { managers, complete } = await managerPoints(ctx);
     const weeks = [];
     for (const row of rows) {
       const scored = await scoreRow(ctx, row);
@@ -354,22 +385,25 @@ export function createScoutTeam({ client, processor }) {
       ? {
           events: settled.map((w) => w.event),
           scout_points: sum(settled, (w) => w.points),
+          // Only the weeks a manager has a score for
           managers: managers.map((m) => {
-            const played = settled.map((w) => ({ mine: m.byEvent[w.event] ?? 0, ai: w.points }));
+            const played = settled
+              .filter((w) => m.byEvent[w.event] != null)
+              .map((w) => ({ mine: m.byEvent[w.event], scout: w.points }));
             return {
               entry_id: m.entry_id,
               entry_name: m.entry_name,
               manager: m.manager,
               points: sum(played, (g) => g.mine),
-              won: played.filter((g) => g.mine > g.ai).length,
-              lost: played.filter((g) => g.mine < g.ai).length,
-              drawn: played.filter((g) => g.mine === g.ai).length,
-              diff: sum(played, (g) => g.mine - g.ai)
+              won: played.filter((g) => g.mine > g.scout).length,
+              lost: played.filter((g) => g.mine < g.scout).length,
+              drawn: played.filter((g) => g.mine === g.scout).length,
+              diff: sum(played, (g) => g.mine - g.scout)
             };
           })
         }
       : null;
-    return { weeks: weeks.reverse(), season };
+    return { weeks: weeks.reverse(), season, error: !complete };
   }
 
   return {
