@@ -24,3 +24,20 @@ test('a tap on what is inside a disabled control does nothing', () => {
   host.querySelector('span').click();
   assert.equal(heard, 0);
 });
+
+test('capturing listeners hear an event first, from the page down, and can keep it from the rest', () => {
+  const document = new Document('<html><body><div id="host"><button>x</button></div></body></html>');
+  const host = document.getElementById('host');
+  const button = host.querySelector('button');
+  const heard = [];
+  let stop = false;
+  button.addEventListener('click', () => heard.push('button'));
+  host.addEventListener('click', () => heard.push('host'));
+  host.addEventListener('click', () => heard.push('host first'), { capture: true });
+  document.addEventListener('click', (e) => (stop ? e.stopPropagation() : heard.push('page first')), true);
+  button.click();
+  assert.deepEqual(heard, ['page first', 'host first', 'button', 'host']);
+  stop = true;
+  button.click();
+  assert.equal(heard.length, 4);
+});

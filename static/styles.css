@@ -5353,10 +5353,21 @@ body.choosing-league .league-selector {
   border-radius: 10px;
   background: none;
   font-family: inherit;
+  /* Held down it opens the player card: no image menu, no text selection */
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
   transition:
     transform 0.2s,
     opacity 0.2s,
     filter 0.2s;
+}
+
+/* The finger that opened a player card by holding is still down */
+.fpl-touch-held * {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .fpl-pick-ep small,

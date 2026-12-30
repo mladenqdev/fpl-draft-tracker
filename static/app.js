@@ -4742,6 +4742,79 @@ class FPLDraftApp {
       e.preventDefault();
       this.submitFplCode(this.fplLink.input);
     });
+    this.setupFplPickCardHold(section);
+  }
+
+  // A tap on a Pick team tile swaps, so the player card opens on a right
+  // click (or the keyboard's menu key) and on a finger held down. iOS sends
+  // no contextmenu for a long press, Android does: both ways end in open().
+  setupFplPickCardHold(section) {
+    const HOLD_MS = 500;
+    const MOVE_PX = 10;
+    let hold = null;
+    const tileOf = (e) => e.target.closest?.(".fpl-pick-card");
+    const cancel = () => {
+      clearTimeout(hold?.timer);
+      hold = null;
+    };
+    // The card opens under a finger that is still down. Until that touch is
+    // over, the browser's own long press (menu, word selection) and the click
+    // of lifting the finger would land on the card, so they are dropped.
+    let afterHold = false;
+    const setAfterHold = (on) => {
+      afterHold = on;
+      document.documentElement.classList.toggle("fpl-touch-held", on);
+    };
+    const drop = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    const open = (el, byTouch) => {
+      cancel();
+      if (this.playerCard?.openerEl === el) return;
+      setAfterHold(byTouch);
+      this.openPickPlayerCard(Number(el.dataset.id), el);
+    };
+
+    document.addEventListener("pointerdown", () => setAfterHold(false), true);
+    document.addEventListener(
+      "click",
+      (e) => {
+        if (!afterHold) return;
+        setAfterHold(false);
+        drop(e);
+      },
+      true
+    );
+    document.addEventListener(
+      "contextmenu",
+      (e) => {
+        if (afterHold) drop(e);
+      },
+      true
+    );
+    section.addEventListener("pointerdown", (e) => {
+      cancel();
+      const el = tileOf(e);
+      if (!el || e.pointerType === "mouse") return;
+      hold = {
+        x: e.clientX,
+        y: e.clientY,
+        timer: setTimeout(() => open(el, true), HOLD_MS),
+      };
+    });
+    document.addEventListener("pointermove", (e) => {
+      if (!hold) return;
+      if (Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > MOVE_PX) cancel();
+    });
+    document.addEventListener("pointerup", cancel);
+    document.addEventListener("pointercancel", cancel);
+    section.addEventListener("contextmenu", (e) => {
+      const el = tileOf(e);
+      if (!el) return;
+      e.preventDefault();
+      open(el, !!hold);
+    });
   }
 
   isFplLinkAvailable() {
@@ -5385,6 +5458,22 @@ class FPLDraftApp {
     this.renderFplLink();
   }
 
+  openPickPlayerCard(id, openerEl) {
+    const pick = this.fplLink.team?.picks.find((p) => p.element === id);
+    if (!pick) return;
+    this.openPlayerCard({
+      player: {
+        ...pick,
+        id,
+        position: pick.pos === "GKP" ? "GK" : pick.pos,
+        team: pick.team_short,
+        status: "a",
+      },
+      opener: `[data-fpl-action="tap-player"][data-id="${id}"]`,
+      openerEl,
+    });
+  }
+
   resetFplLineup() {
     const link = this.fplLink;
     this.updateFplLink({
@@ -5472,8 +5561,11 @@ class FPLDraftApp {
     const xiEp = starters.every((p) => p.ep_next != null)
       ? starters.reduce((total, p) => total + Number(p.ep_next), 0)
       : null;
+    const detailsBy = window.matchMedia?.("(pointer: coarse)").matches
+      ? "Hold"
+      : "Right click";
     const hint = !targets
-      ? "Tap a player to start a swap"
+      ? `Tap a player to start a swap. ${detailsBy} for details.`
       : targets.size
         ? "Tap a highlighted player to swap"
         : "No legal swap for this player";

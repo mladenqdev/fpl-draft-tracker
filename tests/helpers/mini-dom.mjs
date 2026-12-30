@@ -1,9 +1,9 @@
 /**
  * A very small DOM, enough to run static/app.js against the real
  * templates/index.html without a browser. It parses HTML, answers simple
- * selectors and bubbles events. It has no layout and no CSS: sizes are
- * whatever a test sets. Anything that depends on real browser behaviour
- * belongs in the browser tests.
+ * selectors and sends events down (capture) and up (bubble). It has no layout
+ * and no CSS: sizes are whatever a test sets. Anything that depends on real
+ * browser behaviour belongs in the browser tests.
  *
  * Selectors: tag, #id, .class, [attr], [attr="value"], :checked, combined
  * with the descendant combinator and commas. Anything else throws.
@@ -120,14 +120,16 @@ class ClassList {
 class EventTarget {
   listeners = [];
   addEventListener(type, handler, options = {}) {
-    const entry = { type, handler };
+    const entry = { type, handler, capture: options === true || options.capture === true };
     this.listeners.push(entry);
     options.signal?.addEventListener('abort', () => {
       this.listeners = this.listeners.filter((l) => l !== entry);
     });
   }
-  run(event) {
-    for (const { type, handler } of [...this.listeners]) if (type === event.type) handler(event);
+  run(event, capture = false) {
+    for (const entry of [...this.listeners]) {
+      if (entry.type === event.type && entry.capture === capture) entry.handler(event);
+    }
   }
 }
 
@@ -325,7 +327,10 @@ class Element extends EventTarget {
     this.scrolledIntoView++;
   }
 
-  /** Bubbles like a browser event; returns it so a test can look at it */
+  /**
+   * Goes down to the target for capturing listeners, then bubbles up, like a
+   * browser event; returns it so a test can look at it
+   */
   fire(type, props = {}) {
     let stopped = false;
     const event = {
@@ -344,10 +349,12 @@ class Element extends EventTarget {
     // Fixed up front: a handler may take the target off the page
     const path = [];
     for (let node = this; node; node = node.parent) path.push(node);
-    for (const node of path) {
-      if (stopped) break;
-      event.currentTarget = node;
-      node.run(event);
+    for (const [nodes, capture] of [[path.toReversed(), true], [path, false]]) {
+      for (const node of nodes) {
+        if (stopped) return event;
+        event.currentTarget = node;
+        node.run(event, capture);
+      }
     }
     return event;
   }

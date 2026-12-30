@@ -428,6 +428,24 @@ async function openPage(cdp, options) {
     await page.tapAt(x, y);
   };
 
+  /**
+   * Keeps a finger on the first visible match for `ms`, then lifts it. Mobile
+   * pages only. A synthesized gesture, because Chrome then also does what it
+   * does on a phone when a finger stays down (its own long press and menu);
+   * plain touch events leave that out.
+   */
+  page.hold = async (selector, text = '', ms = 700) => {
+    const { x, y } = await aim(selector, text);
+    await send('Input.synthesizeTapGesture', { x, y, duration: ms, gestureSourceType: 'touch' });
+  };
+  /** Clicks the first visible match with the right mouse button. Desktop pages only. */
+  page.rightClick = async (selector, text = '') => {
+    const { x, y } = await aim(selector, text);
+    const button = { x, y, button: 'right', clickCount: 1 };
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...button });
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...button });
+  };
+
   page.type = async (selector, text) => {
     await page.tap(selector);
     await page.waitFor((sel) => document.activeElement === document.querySelector(sel), selector);

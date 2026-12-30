@@ -359,7 +359,25 @@ describe('the pick team screen', () => {
     assert.equal(world.$('.fpl-hint').text, 'Tap a highlighted player to swap');
     app.tapFplPlayer(1);
     assert.deepEqual(state(5), []);
-    assert.equal(world.$('.fpl-hint').text, 'Tap a player to start a swap');
+    assert.equal(world.$('.fpl-hint').text, 'Tap a player to start a swap. Right click for details.');
+  });
+
+  test('says "hold" instead of "right click" where the finger is the pointer', (t) => {
+    const world = loadApp(t, {
+      storage: LINKED,
+      globals: { matchMedia: (query) => ({ matches: query === '(pointer: coarse)' }) }
+    });
+    const saved = team();
+    const app = world.app({
+      leagueId: '1',
+      standingsData: STANDINGS,
+      fplLinkConfig: { enabled: true },
+      currentTab: 'live',
+      currentLiveSubTab: 'pick',
+      fplLink: { entryId: ANA, team: saved, lineup: saved.picks.map((p) => p.element) }
+    });
+    app.renderFplLink();
+    assert.equal(world.$('.fpl-hint').text, 'Tap a player to start a swap. Hold for details.');
   });
 
   test('offers saving only when there is something to save', (t) => {
@@ -391,5 +409,219 @@ describe('the pick team screen', () => {
     await settle();
     assert.equal(world.requests[0].body.starting[1], 13);
     assert.equal(world.requests[0].body.bench[1], 2);
+  });
+});
+
+// A tap is taken by the swap, so the card opens on a right click or a held finger
+describe('the player card from a pick team tile', () => {
+  const CARD = { id: 2, code: 1001, web_name: 'DEF2', full_name: 'Dan Defender', position: 'DEF', team: 'ARS', status: 'a' };
+  const cardWorld = (t) => {
+    const { world, app } = pickWorld(t, { fetch: { '/api/player/*': CARD } });
+    app.setupPlayerModal();
+    app.setupFplLink();
+    app.renderFplLink();
+    const modal = world.$('#playerModal');
+    return {
+      world,
+      app,
+      modal,
+      tile: (id = 2) => world.$(`.player-card[data-id="${id}"]`),
+      isOpen: () => !modal.classList.contains('hidden'),
+      finger: (el, type, x = 100, y = 100) => el.fire(type, { pointerType: 'touch', clientX: x, clientY: y })
+    };
+  };
+  /** Finger down on a tile's name for `ms`; the finger is still down afterwards */
+  const hold = ({ world, tile, finger }, ms, id) => {
+    const target = tile(id).querySelector('.player-name-tag');
+    finger(target, 'pointerdown');
+    world.clock.tick(ms);
+    return target;
+  };
+
+  test('a right click opens it for that player and leaves the lineup alone', async (t) => {
+    const w = cardWorld(t);
+    const event = w.tile().querySelector('.player-name-tag').fire('contextmenu');
+    assert.equal(event.defaultPrevented, true, 'the browser menu must not open on top');
+    assert.equal(w.isOpen(), true);
+    assert.equal(w.modal.querySelector('h3').text, 'Player 2');
+    assert.equal(w.modal.querySelector('.player-card-footer'), null);
+    await settle();
+    assert.deepEqual(w.world.requests.map((r) => r.url), ['/api/player/2/card']);
+    assert.equal(w.modal.querySelector('h3').text, 'Dan Defender');
+    assert.equal(w.app.fplLink.selected ?? null, null);
+    assert.deepEqual(plain(w.app.fplLink.lineup), START);
+  });
+
+  test('a right click next to the tiles is not ours', (t) => {
+    const w = cardWorld(t);
+    const event = w.world.$('.fpl-hint').fire('contextmenu');
+    assert.equal(event.defaultPrevented, false);
+    assert.equal(w.isOpen(), false);
+  });
+
+  test('a left click still starts a swap', (t) => {
+    const w = cardWorld(t);
+    const tile = w.tile();
+    tile.fire('pointerdown', { pointerType: 'mouse', clientX: 100, clientY: 100 });
+    w.world.clock.tick(2000);
+    tile.fire('pointerup', { pointerType: 'mouse' });
+    assert.equal(w.isOpen(), false, 'a held mouse button is not a held finger');
+    tile.click();
+    assert.equal(w.app.fplLink.selected, 2);
+  });
+
+  test('a finger held for half a second opens it, and lifting the finger does nothing more', async (t) => {
+    const w = cardWorld(t);
+    const target = hold(w, 499);
+    assert.equal(w.isOpen(), false);
+    w.world.clock.tick(1);
+    assert.equal(w.isOpen(), true);
+    assert.equal(w.modal.querySelector('h3').text, 'Player 2');
+    // iOS still sends the click of that touch, to whatever is under the finger by then
+    w.finger(target, 'pointerup');
+    w.modal.querySelector('.player-modal-backdrop').click();
+    assert.equal(w.isOpen(), true, 'the click of the hold itself must not close the card');
+    assert.equal(w.app.fplLink.selected ?? null, null);
+    await settle();
+  });
+
+  test('the lifted finger of a hold is not taken for a tap on the tile either', async (t) => {
+    const w = cardWorld(t);
+    const target = hold(w, 500);
+    w.finger(target, 'pointerup');
+    target.click();
+    assert.equal(w.app.fplLink.selected ?? null, null);
+    await settle();
+  });
+
+  test('only one click is held back: the next touch works as ever', async (t) => {
+    const w = cardWorld(t);
+    w.finger(hold(w, 500), 'pointerup');
+    const close = w.modal.querySelector('.player-modal-close');
+    w.finger(close, 'pointerdown');
+    w.finger(close, 'pointerup');
+    close.click();
+    assert.equal(w.isOpen(), false);
+    assert.equal(w.world.document.activeElement, w.tile(), 'focus goes back to the tile');
+    w.finger(w.tile(), 'pointerdown');
+    w.finger(w.tile(), 'pointerup');
+    w.tile().click();
+    assert.equal(w.app.fplLink.selected, 2);
+    await settle();
+  });
+
+  test('a short touch is a tap', (t) => {
+    const w = cardWorld(t);
+    const target = hold(w, 300);
+    w.finger(target, 'pointerup');
+    target.click();
+    w.world.clock.tick(1000);
+    assert.equal(w.isOpen(), false);
+    assert.equal(w.app.fplLink.selected, 2);
+  });
+
+  for (const [what, end] of [
+    ['a finger that moves away (a scroll)', (w, target) => w.finger(target, 'pointermove', 100, 111)],
+    ['a touch the browser takes over', (w, target) => w.finger(target, 'pointercancel')]
+  ]) {
+    test(`${what} opens nothing`, (t) => {
+      const w = cardWorld(t);
+      const target = hold(w, 300);
+      end(w, target);
+      w.world.clock.tick(1000);
+      assert.equal(w.isOpen(), false);
+      assert.deepEqual(w.world.clock.pending(), []);
+    });
+  }
+
+  test('a finger that only trembles still counts as held', async (t) => {
+    const w = cardWorld(t);
+    const target = hold(w, 300);
+    w.finger(target, 'pointermove', 104, 103);
+    w.world.clock.tick(200);
+    assert.equal(w.isOpen(), true);
+    await settle();
+  });
+
+  test('Android sends its own long press: the card opens once and the click is held back all the same', async (t) => {
+    const w = cardWorld(t);
+    const target = hold(w, 400);
+    const event = target.fire('contextmenu');
+    assert.equal(event.defaultPrevented, true);
+    assert.equal(w.isOpen(), true);
+    assert.deepEqual(w.world.clock.pending(), [], 'the hold timer is done with');
+    const opened = w.app.playerCard;
+    w.world.clock.tick(1000);
+    assert.equal(w.app.playerCard, opened);
+    w.finger(target, 'pointerup');
+    w.modal.querySelector('.player-modal-backdrop').click();
+    assert.equal(w.isOpen(), true);
+    await settle();
+    assert.equal(w.world.requests.length, 1);
+  });
+
+  test('a long press that comes after the timer does not open it a second time', async (t) => {
+    const w = cardWorld(t);
+    const target = hold(w, 500);
+    const opened = w.app.playerCard;
+    target.fire('contextmenu');
+    assert.equal(w.app.playerCard, opened);
+    w.finger(target, 'pointerup');
+    w.modal.querySelector('.player-modal-backdrop').click();
+    assert.equal(w.isOpen(), true);
+    await settle();
+  });
+
+  test('while the finger that opened it is down, the browser gets no long press of its own on the card', async (t) => {
+    const w = cardWorld(t);
+    const held = () => w.world.document.documentElement.classList.contains('fpl-touch-held');
+    const target = hold(w, 499);
+    assert.equal(held(), false);
+    w.world.clock.tick(1);
+    assert.equal(held(), true, 'the stylesheet switches text selection off by this class');
+    const heard = [];
+    w.modal.addEventListener('contextmenu', () => heard.push('modal'));
+    const menu = w.modal.querySelector('h3').fire('contextmenu');
+    assert.equal(menu.defaultPrevented, true);
+    assert.deepEqual(heard, []);
+    assert.equal(w.modal.querySelector('h3').text, 'Player 2', 'and it is not taken for a hold on another tile');
+
+    // Android sends no click after a long press: the next touch ends it
+    w.finger(target, 'pointerup');
+    assert.equal(held(), true);
+    w.finger(w.modal.querySelector('h3'), 'pointerdown');
+    assert.equal(held(), false);
+    assert.equal(w.modal.querySelector('h3').fire('contextmenu').defaultPrevented, false);
+    await settle();
+  });
+
+  test('the click of lifting the finger ends that state too', async (t) => {
+    const w = cardWorld(t);
+    const target = hold(w, 500);
+    w.finger(target, 'pointerup');
+    target.click();
+    assert.equal(w.world.document.documentElement.classList.contains('fpl-touch-held'), false);
+    await settle();
+  });
+
+  test('opened from the keyboard or with the mouse, the very next click counts', async (t) => {
+    const w = cardWorld(t);
+    w.tile().fire('contextmenu');
+    assert.equal(w.world.document.documentElement.classList.contains('fpl-touch-held'), false);
+    assert.equal(w.modal.querySelector('h3').fire('contextmenu').defaultPrevented, false, 'the card keeps the usual menu');
+    w.modal.querySelector('.player-modal-close').click();
+    assert.equal(w.isOpen(), false);
+    assert.equal(w.world.document.activeElement, w.tile());
+    await settle();
+  });
+
+  test('a tile that was drawn again meanwhile still opens the right player', async (t) => {
+    const w = cardWorld(t);
+    hold(w, 300, 13);
+    w.app.renderFplLink();
+    w.world.clock.tick(200);
+    assert.equal(w.modal.querySelector('h3').text, 'Player 13');
+    await settle();
+    assert.deepEqual(w.world.requests.map((r) => r.url), ['/api/player/13/card']);
   });
 });

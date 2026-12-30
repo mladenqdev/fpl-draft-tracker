@@ -43,6 +43,74 @@ browserTest('choosing a player lights up legal swaps and dims the rest', async (
   assert.equal(await page.count(`${TILE}.is-target, ${TILE}.is-dimmed`), 0);
 });
 
+const CARD = '#playerModal.is-card .player-modal-content';
+const cardOf = async (page, name) => {
+  await page.see(CARD);
+  await page.see('#playerCardDetails h4', 'Next fixtures');
+  const [title] = await page.texts('#playerCardHeader h3');
+  assert.ok(title.endsWith(name), `wanted the card of ${name}, got ${title}`);
+};
+
+browserTest('a finger held on a player opens his card instead of starting a swap', async ({ open }) => {
+  const page = await openPick(open);
+  await page.see('.fpl-hint', 'Hold for details');
+  // Read a moment later: by then every listener has had its say
+  await page.evaluate(() => {
+    window.menus = [];
+    const note = (e) => setTimeout(() => window.menus.push(e.defaultPrevented));
+    window.addEventListener('contextmenu', note, true);
+  });
+  await page.hold(TILE, 'Fenado', 1500);
+  await cardOf(page, 'Fenado');
+  // The card opens under the finger: Chrome's own long press then lands on
+  // the card and must not bring up the browser's menu or select a word
+  const { menus, selected } = await page.evaluate(() => ({ menus: window.menus, selected: getSelection().toString() }));
+  assert.ok(menus.length > 0, 'this test is only worth something if Chrome sends its long press');
+  assert.deepEqual(menus.filter((prevented) => !prevented), []);
+  assert.equal(selected, '');
+  assert.equal(
+    await page.evaluate(() => getComputedStyle(document.querySelector('#playerCardHeader h3')).userSelect),
+    'none'
+  );
+  // Lifting the finger must neither close the card nor count as a tap
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 400)));
+  assert.equal(await page.isVisible(CARD), true);
+  assert.equal(await page.count(`${TILE}.is-selected`), 0);
+  assert.equal(await page.isVisible('.player-card-footer'), false);
+
+  await page.tap('.player-modal-close');
+  await page.gone(CARD);
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.fpl-view-header h3')).userSelect), 'auto');
+  await page.tap(TILE, 'Fenado');
+  assert.deepEqual(await namesIn(page, '.is-selected'), ['Fenado']);
+  assert.deepEqual(page.exceptions, []);
+});
+
+browserTest('a quick tap on a player stays a tap', async ({ open }) => {
+  const page = await openPick(open);
+  await page.hold(TILE, 'Fenado', 150);
+  await page.see(`${TILE}.is-selected`, 'Fenado');
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 700)));
+  assert.equal(await page.isVisible(CARD), false);
+});
+
+browserTest('with a mouse the right button opens the card and the left one still swaps', async ({ open }) => {
+  const page = await openPick(open, { width: 1280, height: 900, mobile: false });
+  await page.see('.fpl-hint', 'Right click for details');
+  await page.rightClick(TILE, 'Kesberg');
+  await cardOf(page, 'Kesberg');
+  assert.equal(await page.count(`${TILE}.is-selected`), 0);
+  await page.press('Escape');
+  await page.gone(CARD);
+  assert.equal(
+    await page.evaluate(() => document.activeElement.querySelector('.player-name-tag')?.textContent),
+    'Kesberg',
+    'focus goes back to the tile'
+  );
+  await page.tap(TILE, 'Kesberg');
+  assert.deepEqual(await namesIn(page, '.is-target'), ['Bramley']);
+});
+
 browserTest('a swap is kept on the page until Save sends the whole team to FPL', async ({ open, world }) => {
   const page = await openPick(open);
   assert.equal(await page.isVisible('.fpl-bar'), false);

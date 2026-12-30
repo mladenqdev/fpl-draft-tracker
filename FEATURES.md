@@ -580,6 +580,26 @@ own `ep_next` from the main game, matched by player `code`), and the badge
 on the pitch shows the starting XI's total next to the formation. The total
 follows unsaved swaps, so a swap shows at once whether it raises it.
 
+**Player card from Pick team (Dec 29).** A tap on a tile is taken by the
+swap, so the player card opens another way: a right click with a mouse (or
+the keyboard's menu key), a finger held down for half a second on a touch
+screen. No device detection is involved: `setupFplPickCardHold` listens for
+`contextmenu` (mouse, keyboard, and Android's own long press) and runs its
+own 500 ms timer on non-mouse `pointerdown` (iOS sends no `contextmenu` for
+a long press). The timer stops when the finger lifts, moves more than
+10 px or the browser takes the touch over for scrolling. The click that
+lifting the finger may still send is dropped once, so it neither starts a
+swap nor closes the card that has just opened under the finger. For the
+same reason the browser's own long press is dropped until that touch is
+over: the card opens under a finger that is still down, and without this
+Chrome selected a word of the card and showed its menu on top (seen on
+Dec 30). While it lasts `<html>` carries `fpl-touch-held`, which switches
+text selection off. The tiles themselves are always `user-select: none`
+and `-webkit-touch-callout: none`, so holding one shows no image menu. The hint under the bench says
+"Hold for details" where the main pointer is coarse and "Right click for
+details" elsewhere. Not checked on a real iPhone or Android phone: tested
+with Chrome's touch emulation only.
+
 ## How the link works
 
 Unofficial: it rides the Premier League's own OAuth login as the official
@@ -851,7 +871,7 @@ Two suites, no dependency, no network, no reliance on the machine's date:
   must print ALL MATCH. About 6 seconds. Server code runs against a faked FPL,
   `static/app.js` unchanged in `node:vm` on a small fake DOM, the service
   worker and the push edge function in `node:vm`.
-- `npm run test:browser`: 133 tests in `tests/browser/` that drive the
+- `npm run test:browser`: 136 tests in `tests/browser/` that drive the
   installed Chrome. The real Express app runs in-process behind a made-up FPL
   (a generated season, 3 managers, 17 gameweeks). About 37 seconds. Never run
   two copies at the same time.
