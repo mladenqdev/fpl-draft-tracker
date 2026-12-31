@@ -6723,10 +6723,8 @@ class FPLDraftApp {
     return `
       <div class="card">
         <div class="fpl-view-header">
-          <h3>Man vs Scout</h3>
-          <p>Every gameweek you play the Scout team: score more than it and you win the week. Points are totals over ${
-            events.length === 1 ? "gameweek" : "gameweeks"
-          } ${this.formatGameweeks(events.map(Number))}, <span class="scout-nowrap">W-L</span> counts the weeks, and vs Scout is your points minus the Scout's.</p>
+          <h3>Man vs Scout · Season <span class="scout-season-range">GW${this.formatGameweeks(events.map(Number))}</span></h3>
+          <p>Every gameweek you play the Scout team: score more than it and you win the week. Points add up every finished gameweek, <span class="scout-nowrap">W-L</span> counts the weeks, and vs Scout is your points minus the Scout's.</p>
         </div>
         <table class="scout-table">
           <thead>

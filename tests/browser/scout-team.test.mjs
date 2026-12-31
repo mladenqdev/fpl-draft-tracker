@@ -44,7 +44,7 @@ browserTest('a past gameweek shows points and how each manager did against them'
 
 browserTest('Man vs Scout adds up the finished gameweeks', async ({ open }) => {
   const page = await openScout(open);
-  await page.see('#scoutTeamSection .fpl-view-header p', 'Points are totals over gameweeks 15-17');
+  await page.see('#scoutTeamSection .fpl-view-header h3', 'Man vs Scout · Season GW15-17');
   assert.deepEqual(await cells(page, '.scout-table tbody tr'), [
     '1 | Scout team | 213 | - | -',
     '2 | Ines | 121 | 0-3 | -92',
@@ -66,7 +66,7 @@ browserTest('a manager whose history is missing is left out, and the table says 
 
 browserTest('a gameweek in play is marked and left out of the totals', { during: true }, async ({ open }) => {
   const page = await openScout(open);
-  await page.see('#scoutTeamSection .fpl-view-header p', 'Points are totals over gameweeks 15-16');
+  await page.see('#scoutTeamSection .fpl-view-header h3', 'Man vs Scout · Season GW15-16');
   await page.tap('.scout-weeks .filter-chip', '17');
   await page.see('#scoutTeamSection .fpl-view-header p', 'Gameweek 17, in progress');
   await page.see('.scout-summary span', 'points so far');

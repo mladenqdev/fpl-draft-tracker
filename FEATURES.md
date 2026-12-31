@@ -767,7 +767,9 @@ connected FPL account. Home league only.
 - **Scoring:** a frozen squad is scored from the gameweek's live data with
   the same autosub code as the managers' teams (`_projectAutosubs`), and
   compared with the managers' gameweek points from their entry history.
-  "Man vs Scout" totals only count settled gameweeks.
+  "Man vs Scout" totals only count settled gameweeks. It is one table for
+  the season, shown under whichever gameweek is selected, so its title says
+  "Season" and carries the gameweeks it adds up ("GW18-19").
 - **Storage:** Supabase table `scout_teams` (migrations `0003_ai_teams.sql` and
   `0004_scout_teams.sql`; it started as the "AI team" and was renamed) in
   production, the gitignored `.scout-teams.local.json` in local dev

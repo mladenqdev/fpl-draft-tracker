@@ -168,7 +168,15 @@ describe('Man vs Scout', () => {
     ]);
     assert.deepEqual(rows.map((r) => r.elements[4].classList.names[0]), ['is-up', undefined, undefined, 'is-down']);
     assert.deepEqual(rows.map((r) => r.classList.contains('is-scout')), [false, false, true, false]);
-    assert.match(section.text, /gameweeks 15, 17-18,/);
+  });
+
+  test('is named as the season\'s table, with the gameweeks it adds up', (t) => {
+    const header = (events) =>
+      scoutWorld(t, view({ season: { ...season, events } })).section.querySelector('.scout-table').parent.querySelector('h3');
+    assert.equal(header([15, 17, 18]).text, 'Man vs Scout · Season GW15, 17-18');
+    assert.equal(header([15, 17, 18]).querySelector('.scout-season-range').text, 'GW15, 17-18');
+    assert.equal(header([18]).text, 'Man vs Scout · Season GW18');
+    assert.equal(header([18, 19]).text, 'Man vs Scout · Season GW18-19');
   });
 
   test('leaves out who could not be loaded and says so under the table', (t) => {

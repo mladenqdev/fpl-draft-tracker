@@ -5811,6 +5811,18 @@ button.fpl-picked {
   white-space: nowrap;
 }
 
+.scout-season-range {
+  margin-left: 6px;
+  padding: 2px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
 .scout-quiet {
   padding: 0 16px;
   color: var(--text-secondary);
